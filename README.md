@@ -5,8 +5,10 @@ A command line toolkit for rigging GLB characters. It currently covers animation
 ## Install
 
 ```bash
-cargo install --path .
+brew install douglaslassance/douglaslassance-tap/rigorous
 ```
+
+Binaries for Linux and Windows are on the [releases page](https://github.com/douglaslassance/rigorous/releases). To build from a clone instead, run `cargo install --path .`.
 
 Classifying a rig the first time needs [Ollama](https://ollama.com) running locally with the model pulled.
 
@@ -73,3 +75,7 @@ The test fixtures in `tests/fixtures` are characters stripped to their nodes, sk
 ```bash
 python3 -I tests/fixtures/strip.py SOURCE.glb tests/fixtures/NAME.glb
 ```
+
+### Releasing
+
+Bump `version` in `Cargo.toml`, then push a tag that matches it, like `0.2.0`. The `cd` workflow builds macOS, Linux and Windows binaries, publishes them as a GitHub release, and opens a pull request on the Homebrew tap with the new formula. That last step needs the `HOMEBREW_TAP_TOKEN` and `HOMEBREW_TAP_URL` repository secrets.

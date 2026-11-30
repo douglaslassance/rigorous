@@ -16,6 +16,8 @@ pub struct Project {
     pub armature: String,
     /// Patterns of bones that keep their names, where `*` matches any run of characters, ignoring case.
     pub keep: Vec<String>,
+    /// Bones every rig carries, which `fix` adds at the armature's origin when one is missing.
+    pub require: Vec<String>,
 }
 
 impl Default for Project {
@@ -24,6 +26,7 @@ impl Default for Project {
             spec: SPEC.to_owned(),
             armature: "Armature".to_owned(),
             keep: Vec::new(),
+            require: Vec::new(),
         }
     }
 }
@@ -48,8 +51,15 @@ impl Project {
         Ok((project, Some(path)))
     }
 
+    /// Whether a bone keeps its name, as every required bone does.
     pub fn keeps(&self, bone: &str) -> bool {
-        self.keep.iter().any(|pattern| glob(pattern, bone))
+        self.requires(bone) || self.keep.iter().any(|pattern| glob(pattern, bone))
+    }
+
+    pub fn requires(&self, bone: &str) -> bool {
+        self.require
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(bone))
     }
 }
 
@@ -109,6 +119,14 @@ mod tests {
         assert!(project.keeps("hitbox_fist_l"));
         assert!(project.keeps("weapon_socket"));
         assert!(!project.keeps("Hips"));
+    }
+
+    #[test]
+    fn required_bones_keep_their_names() {
+        let project = Project::parse("require = [\"Hitbox\"]").unwrap();
+        assert!(project.requires("hitbox"));
+        assert!(project.keeps("Hitbox"));
+        assert!(!project.keeps("Hitbox_Fist"));
     }
 
     #[test]

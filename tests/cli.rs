@@ -439,6 +439,24 @@ fn fix_renames_drops_helpers_and_leaves_a_rig_that_passes_check() {
 }
 
 #[test]
+fn fix_adds_the_bones_the_project_requires() {
+    let workspace = workspace("require", &["blue_goblin.glb"]);
+    let file = text(&workspace.paths[0]);
+    let directory = workspace.paths[0].parent().unwrap();
+    std::fs::write(directory.join(".rigorous.toml"), "require = [\"Hitbox\"]\n").unwrap();
+    let missing = stdout(&workspace.run(&["check", "--hierarchy", file]));
+    assert!(missing.contains("no Hitbox bone"), "{missing}");
+    let output = workspace.run(&["fix", file]);
+    let printed = stdout(&output);
+    assert!(output.status.success(), "{printed}{}", stderr(&output));
+    assert!(printed.contains("Added Hitbox"), "{printed}");
+    let info = stdout(&workspace.run(&["info", file]));
+    assert!(info.contains("- Hitbox"), "{info}");
+    let again = stdout(&workspace.run(&["fix", file]));
+    assert!(again.contains("Nothing to fix"), "{again}");
+}
+
+#[test]
 fn fixed_rigs_retarget_from_their_names_alone() {
     let workspace = workspace("fixed_retarget", &["blue_goblin.glb", "green_goblin.glb"]);
     let paths = &workspace.paths;

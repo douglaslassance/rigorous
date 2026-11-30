@@ -366,6 +366,9 @@ pub fn fix(path: &Path, options: &FixOptions) -> Result<bool> {
             say!("Put the skeleton under one node named {}", project.armature);
             changed = true;
         }
+        if add_required(&mut glb, &project)? {
+            changed = true;
+        }
     }
     let destination = options.output.unwrap_or(path);
     if changed || options.output.is_some() {
@@ -391,6 +394,42 @@ pub fn fix(path: &Path, options: &FixOptions) -> Result<bool> {
         }
     }
     report(&glb, destination, &project, options.categories, true)
+}
+
+/// Add each bone the project requires and the rig lacks, saying whether any was missing.
+fn add_required(glb: &mut Glb, project: &Project) -> Result<bool> {
+    let scene = Scene::new(&glb.json)?;
+    let skeleton = Skeleton::new(glb, &scene);
+    let missing: Vec<&String> = project
+        .require
+        .iter()
+        .filter(|name| {
+            !skeleton
+                .joints
+                .iter()
+                .any(|&joint| scene.names[joint].eq_ignore_ascii_case(name))
+        })
+        .collect();
+    let armature = skeleton
+        .joints
+        .iter()
+        .find(|&&joint| skeleton.joint_parent(&scene, joint).is_none())
+        .and_then(|&top| scene.parents[top]);
+    let (false, Some(armature)) = (missing.is_empty(), armature) else {
+        return Ok(false);
+    };
+    let mut candidates = BTreeSet::new();
+    for name in &missing {
+        candidates.extend(edit::add_joint(glb, armature, name)?);
+    }
+    if let Cleanup::Skipped(extension) = glb.remove_unused_accessors(&candidates)? {
+        eprintln!(
+            "warning: the replaced bind matrices stay in the file because it uses {extension}"
+        );
+    }
+    let names: Vec<&str> = missing.iter().map(|name| name.as_str()).collect();
+    say!("Added {}", names.join(", "));
+    Ok(true)
 }
 
 /// The rig's systems, the convention or classification they come from, and the generator's own helper bones.

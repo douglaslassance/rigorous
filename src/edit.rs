@@ -107,6 +107,38 @@ pub fn armature(glb: &mut Glb, tops: &[usize], name: &str) -> Result<()> {
     }
 }
 
+/// Add an unskinned joint named `name` at the origin of the `armature` node to every skin, returning the accessors it replaced.
+pub fn add_joint(glb: &mut Glb, armature: usize, name: &str) -> Result<BTreeSet<usize>> {
+    let scene = Scene::new(&glb.json)?;
+    let world = scene.world_matrices(&scene.defaults)[armature];
+    let node = glb.array("nodes").len();
+    glb.array_mut("nodes").push(json!({"name": name}));
+    let parent = glb.array_mut("nodes")[armature]
+        .as_object_mut()
+        .context("the armature node is not an object")?;
+    parent
+        .entry("children")
+        .or_insert(json!([]))
+        .as_array_mut()
+        .context("the armature's children are not a list")?
+        .push(json!(node));
+    let mut candidates = BTreeSet::new();
+    for skin_index in 0..glb.array("skins").len() {
+        let skin = glb.array("skins")[skin_index].clone();
+        let mut joints = indices(skin.get("joints"));
+        joints.push(node);
+        if let Some(accessor) = as_usize(skin.get("inverseBindMatrices")) {
+            let mut matrices = glb.read_accessor(accessor)?.values;
+            matrices.extend(world.inverse().to_cols_array());
+            let replacement = glb.append_accessor(&matrices, "MAT4", false)?;
+            glb.array_mut("skins")[skin_index]["inverseBindMatrices"] = json!(replacement);
+            candidates.insert(accessor);
+        }
+        glb.array_mut("skins")[skin_index]["joints"] = json!(joints);
+    }
+    Ok(candidates)
+}
+
 /// Remap every vertex of the skinned meshes off the dropped joints, and take them out of their skins.
 fn unskin(glb: &mut Glb, targets: &BTreeMap<usize, usize>) -> Result<BTreeSet<usize>> {
     let mut candidates = BTreeSet::new();

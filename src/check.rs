@@ -35,6 +35,7 @@ pub enum Rule {
     Name,
     Duplicate,
     Armature,
+    Required,
     Side,
     Order,
     Root,
@@ -59,6 +60,7 @@ impl Rule {
             Rule::Name => "name",
             Rule::Duplicate => "duplicate",
             Rule::Armature => "armature",
+            Rule::Required => "required",
             Rule::Side => "side",
             Rule::Order => "order",
             Rule::Root => "root",
@@ -72,7 +74,7 @@ impl Rule {
     pub fn category(self) -> Category {
         match self {
             Rule::Name | Rule::Duplicate | Rule::Side | Rule::Order => Category::Naming,
-            Rule::Armature | Rule::Root => Category::Hierarchy,
+            Rule::Armature | Rule::Required | Rule::Root => Category::Hierarchy,
             Rule::Pelvis | Rule::Axis | Rule::Scale | Rule::Origin => Category::Orientation,
         }
     }
@@ -170,6 +172,7 @@ pub fn check(
     };
     findings.extend(rig.duplicates());
     findings.extend(rig.armature());
+    findings.extend(rig.required());
     findings.extend(rig.roots(&roots));
     findings.extend(rig.sides());
     findings.extend(rig.order());
@@ -237,6 +240,24 @@ impl Rig<'_> {
             });
         }
         findings
+    }
+
+    fn required(&self) -> Vec<Finding> {
+        self.project
+            .require
+            .iter()
+            .filter(|name| {
+                !self
+                    .skeleton
+                    .joints
+                    .iter()
+                    .any(|&joint| self.name(joint).eq_ignore_ascii_case(name))
+            })
+            .map(|name| Finding {
+                rule: Rule::Required,
+                message: format!("the rig has no {name} bone, which the project requires"),
+            })
+            .collect()
     }
 
     fn roots(&self, roots: &[usize]) -> Vec<Finding> {
@@ -786,6 +807,19 @@ mod tests {
             )
         );
         assert_eq!(messages.len(), 3);
+    }
+
+    #[test]
+    fn reports_a_missing_required_bone() {
+        let (scene, skeleton) = rig(&[("Spine_Pelvis", None, [0.0, 1.0, 0.0], UP)]);
+        let project = Project::parse("require = [\"Hitbox\"]").unwrap();
+        let findings = check(&scene, &skeleton, &project, None);
+        assert_eq!(rules_of(&findings), vec![Rule::Required]);
+        let (scene, skeleton) = rig(&[
+            ("Spine_Pelvis", None, [0.0, 1.0, 0.0], UP),
+            ("Hitbox", None, [0.0, 0.0, 0.0], UP),
+        ]);
+        assert_eq!(check(&scene, &skeleton, &project, None), Vec::new());
     }
 
     #[test]

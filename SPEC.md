@@ -78,6 +78,7 @@ Tail_Joint1               Tail_Joint2               Tail_Joint3    Tail_Joint4
 
 - `Root` is optional. It sits on the floor on the midline, at the top of the skeleton, for root motion.
 - Bones matching the project's `keep` patterns, like the game's `hitbox*`, keep their names. A sided one still ends in `_L` or `_R`.
+- Bones the project's `require` lists belong in every rig and keep their names too. `fix` adds a missing one at the armature's origin, a joint of the skin that no vertex follows.
 - Any other bone is a helper. `fix` drops it and moves its weights to its nearest kept ancestor.
 - The scene node above the skeleton is named by the project's `armature`, `Armature` by default. Bevy binds a clip to a bone through every name from the scene root down, so it has to be the same on every character that shares clips.
 
@@ -119,6 +120,7 @@ rigorous reads `.rigorous.toml` from the folder of the file it works on, or the 
 spec = "rigorous/1"
 armature = "Armature"
 keep = ["hitbox*"]
+require = ["Hitbox"]
 ```
 
 ## Other conventions

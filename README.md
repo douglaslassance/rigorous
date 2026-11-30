@@ -34,10 +34,10 @@ Commands that write update the file in place unless `-o` is given. Put options a
   - `update` keeps them and overwrites the ones a source clip shares a name with.
 - `classify` maps the rig's bones to anatomical roles, caches the result and prints where the cache file is.
 - `info` prints the skeleton, the cached classification and the clips.
-- `check` reports where each file breaks the [skeleton spec](SPEC.md) and exits with 1 when any does. `--naming` narrows it to bone names, sides and instance numbers, `--hierarchy` to the armature node and the root bone, and `--orientation` to bone axes, the pelvis, scale and where the character stands.
-- `fix` repairs what `check` would report, then checks the result. `--naming` renames bones to the spec, and `--hierarchy` drops helper bones, handing their skin weights to the bone above them, and leaves the skeleton under one armature node. A helper that carries weights is only dropped when the rig's convention says it plays no part. `--orientation` is not built yet, so `fix` reports what it leaves.
+- `check` reports where each file breaks the [skeleton spec](SPEC.md) and exits with 1 when any does. `--naming` narrows it to bone names, sides and instance numbers, `--hierarchy` to the armature node, the root bone and the bones the project requires, and `--orientation` to bone axes, the pelvis, scale and where the character stands.
+- `fix` repairs what `check` would report, then checks the result. `--naming` renames bones to the spec, and `--hierarchy` drops helper bones, handing their skin weights to the bone above them, leaves the skeleton under one armature node and adds any bone the project requires. A helper that carries weights is only dropped when the rig's convention says it plays no part. `--orientation` is not built yet, so `fix` reports what it leaves.
 
-A `.rigorous.toml` in the file's folder or any folder above it sets the project's rigging rules, such as which bones keep their names. See [the spec](SPEC.md#project-file).
+A `.rigorous.toml` in the file's folder or any folder above it sets the project's rigging rules, such as which bones keep their names and which every rig needs. See [the spec](SPEC.md#project-file).
 
 rigorous never stores its own data, such as bone classifications, in your files.
 

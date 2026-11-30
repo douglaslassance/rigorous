@@ -439,6 +439,31 @@ fn fix_renames_drops_helpers_and_leaves_a_rig_that_passes_check() {
 }
 
 #[test]
+fn fix_writes_spec_names_the_way_the_spec_does() {
+    let workspace = workspace("rewrite", &["blue_goblin.glb"]);
+    let file = text(&workspace.paths[0]);
+    assert!(workspace.run(&["fix", file]).status.success());
+    let mut glb = Glb::read(&workspace.paths[0]).unwrap();
+    let scene = Scene::new(&glb.json).unwrap();
+    let neck = scene
+        .names
+        .iter()
+        .position(|name| name == "Head_Neck")
+        .unwrap();
+    rigorous::edit::rename(&mut glb, &[(neck, "Head_Neck_Joint1".to_owned())].into());
+    glb.write(&workspace.paths[0]).unwrap();
+    let written = stdout(&workspace.run(&["check", file]));
+    assert!(
+        written.contains("Head_Neck_Joint1 is written Head_Neck"),
+        "{written}"
+    );
+    let output = workspace.run(&["fix", file]);
+    let printed = stdout(&output);
+    assert!(output.status.success(), "{printed}{}", stderr(&output));
+    assert!(printed.contains("Renamed 1 bones"), "{printed}");
+}
+
+#[test]
 fn fix_adds_the_bones_the_project_requires() {
     let workspace = workspace("require", &["blue_goblin.glb"]);
     let file = text(&workspace.paths[0]);

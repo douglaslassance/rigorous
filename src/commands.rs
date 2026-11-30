@@ -296,9 +296,11 @@ pub fn fix(path: &Path, options: &FixOptions) -> Result<bool> {
         }
         reading = Some((systems, known_helpers));
     }
+    rewrite(&scene, &skeleton, &project, &mut renames)?;
     let mut changed = false;
     if wants(Category::Naming) && !renames.is_empty() {
-        let by_node: BTreeMap<usize, String> = unnamed
+        let by_node: BTreeMap<usize, String> = skeleton
+            .joints
             .iter()
             .filter_map(|&joint| Some((joint, renames.get(&scene.names[joint])?.clone())))
             .collect();
@@ -394,6 +396,39 @@ pub fn fix(path: &Path, options: &FixOptions) -> Result<bool> {
         }
     }
     report(&glb, destination, &project, options.categories, true)
+}
+
+/// Rename every spec bone to the way the spec writes it among its siblings, after `renames`.
+fn rewrite(
+    scene: &Scene,
+    skeleton: &Skeleton,
+    project: &Project,
+    renames: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    let mut current = Vec::new();
+    let mut bones = Vec::new();
+    for &joint in &skeleton.joints {
+        let name = &scene.names[joint];
+        let renamed = renames.get(name).unwrap_or(name);
+        if project.keeps(name) {
+            continue;
+        }
+        if let Ok(names::Spec::Bone(bone)) = names::parse(renamed) {
+            current.push(name.clone());
+            bones.push(bone);
+        }
+    }
+    let written = names::canonical(&bones);
+    let mut taken = BTreeSet::new();
+    for (name, written) in current.into_iter().zip(written) {
+        if !taken.insert(written.clone()) {
+            bail!("two bones would both be named {written}");
+        }
+        if *renames.get(&name).unwrap_or(&name) != written {
+            renames.insert(name, written);
+        }
+    }
+    Ok(())
 }
 
 /// Add each bone the project requires and the rig lacks, saying whether any was missing.

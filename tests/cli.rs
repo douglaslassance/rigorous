@@ -326,7 +326,7 @@ fn retarget_leaves_the_rest_of_the_destination_untouched() {
 }
 
 #[test]
-fn retarget_explains_how_to_add_a_missing_reference_pose() {
+fn retarget_reads_a_rig_without_the_named_pose_in_a_generated_t_pose() {
     let workspace = workspace("missing_pose", &["blue_goblin.glb", "green_goblin.glb"]);
     let paths = &workspace.paths;
     let output = workspace.run(&[
@@ -336,8 +336,13 @@ fn retarget_explains_how_to_add_a_missing_reference_pose() {
         "--pose",
         "a-pose",
     ]);
-    assert!(!output.status.success());
-    assert!(stderr(&output).contains("no 'a-pose' clip"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(
+        printed.contains("has no 'a-pose' clip, so it is read in a generated T-pose"),
+        "{printed}"
+    );
+    assert!(printed.contains("Added 'Squat'"), "{printed}");
 }
 
 /// Every accessor and buffer view in the file is still used by something.

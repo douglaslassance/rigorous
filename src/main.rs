@@ -80,7 +80,7 @@ struct RetargetArguments {
     source: PathBuf,
     /// GLB to retarget the animations onto
     destination: PathBuf,
-    /// Reference pose clip, one name for both files or one per file [default: each file's default pose]
+    /// Reference pose clip, one name for both files or one per file, generated as a T-pose where missing [default: each file's bind pose]
     #[arg(long, num_args = 1..=2, value_names = ["SOURCE", "DESTINATION"])]
     pose: Vec<String>,
     /// Facing axis (+x, -x, +z or -z), one for both files or one per file

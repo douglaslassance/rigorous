@@ -9,6 +9,7 @@ pub mod conventions;
 pub mod edit;
 pub mod glb;
 pub mod names;
+pub mod pose;
 pub mod project;
 pub mod retarget;
 pub mod scene;

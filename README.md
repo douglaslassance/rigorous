@@ -45,9 +45,9 @@ rigorous never stores its own data, such as bone classifications, in your files.
 
 ### Reference poses
 
-Motion is transferred relative to a reference pose on each rig. Without `--pose`, that is each file's default pose (the nodes' rest transforms), which works when both characters rest in the same stance.
+Motion is transferred relative to a reference pose on each rig. Without `--pose`, that is each file's bind pose, read from its skins, which works when both characters were bound in the same stance.
 
-When they don't (one in a T-pose and the other in an A-pose, for example), give each file a clip that shows its character in a shared stance and name it with `--pose`. One name applies to both files, as in `--pose t-pose`. Pass two when they differ, as in `--pose TPose t-pose`. Named reference clips are never retargeted, replaced or overwritten.
+When they weren't (one in a T-pose and the other with its arms down, for example), name a pose with `--pose`. One name applies to both files, as in `--pose t-pose`. Pass two when they differ, as in `--pose TPose t-pose`. A file with a clip of that name is read in that clip's first frame. A file without one is read in a T-pose generated from its classification, with the spine and neck straight up, the arms and fingers straight out, the thumbs halfway forward and the legs straight down. The generated T-pose turns each bone the least it can, so a twist the two rigs disagree on, like which way the palms face, stays. Named reference clips are never retargeted, replaced or overwritten.
 
 ### Bone mapping
 

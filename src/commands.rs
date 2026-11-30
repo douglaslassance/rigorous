@@ -8,6 +8,7 @@ use crate::conventions;
 use crate::edit;
 use crate::glb::{Cleanup, Glb};
 use crate::names;
+use crate::pose;
 use crate::project::{self, Project};
 use crate::retarget::{self, Mapping, Rig};
 use crate::scene::{Scene, Transform};
@@ -56,10 +57,11 @@ pub fn retarget(
         poses.map(|(_, destination)| destination),
     );
     let (source_facing, destination_facing) = per_file(options.facings).unwrap_or(("+z", "+z"));
-    let facing = retarget::facing_rotation(
+    let (source_facing, destination_facing) = (
         retarget::parse_facing(source_facing)?,
         retarget::parse_facing(destination_facing)?,
     );
+    let facing = retarget::facing_rotation(source_facing, destination_facing);
 
     let source = Glb::read(source_path)?;
     let mut destination = Glb::read(destination_path)?;
@@ -68,21 +70,38 @@ pub fn retarget(
     let source_skeleton = skeleton_of(&source, &source_scene, source_path)?;
     let destination_skeleton = skeleton_of(&destination, &destination_scene, destination_path)?;
 
-    let source_clips = animation::read_clips(&source)?;
-    let destination_clips = animation::read_clips(&destination)?;
-    let source_reference = reference_pose(&source_clips, &source_scene, source_pose, source_path)?;
-    let destination_reference = reference_pose(
-        &destination_clips,
-        &destination_scene,
-        destination_pose,
-        destination_path,
-    )?;
-
     let source_systems = systems_for(&source_scene, &source_skeleton, options.model, source_path)?;
     let destination_systems = systems_for(
         &destination_scene,
         &destination_skeleton,
         options.model,
+        destination_path,
+    )?;
+
+    let source_clips = animation::read_clips(&source)?;
+    let destination_clips = animation::read_clips(&destination)?;
+    let source_reference = reference_pose(
+        &Posing {
+            glb: &source,
+            scene: &source_scene,
+            skeleton: &source_skeleton,
+            systems: &source_systems,
+            clips: &source_clips,
+            facing: source_facing,
+        },
+        source_pose,
+        source_path,
+    )?;
+    let destination_reference = reference_pose(
+        &Posing {
+            glb: &destination,
+            scene: &destination_scene,
+            skeleton: &destination_skeleton,
+            systems: &destination_systems,
+            clips: &destination_clips,
+            facing: destination_facing,
+        },
+        destination_pose,
         destination_path,
     )?;
 
@@ -531,23 +550,36 @@ fn skeleton_of(glb: &Glb, scene: &Scene, path: &Path) -> Result<Skeleton> {
     Ok(skeleton)
 }
 
-/// The labelled clip's first frame, or the nodes' default transforms without a label.
-fn reference_pose(
-    clips: &[Clip],
-    scene: &Scene,
-    label: Option<&str>,
-    path: &Path,
-) -> Result<Vec<Transform>> {
+/// What reading a file in a reference pose takes.
+struct Posing<'a> {
+    glb: &'a Glb,
+    scene: &'a Scene,
+    skeleton: &'a Skeleton,
+    systems: &'a [System],
+    clips: &'a [Clip],
+    facing: glam::Vec3,
+}
+
+/// The bind pose without a label, the labelled clip's first frame, or a T-pose when the file has no such clip.
+fn reference_pose(posing: &Posing, label: Option<&str>, path: &Path) -> Result<Vec<Transform>> {
+    let bind = pose::bind_pose(posing.glb, posing.scene)?;
     let Some(label) = label else {
-        return Ok(scene.defaults.clone());
+        return Ok(bind);
     };
-    let clip = clips.iter().find(|clip| clip.name == label).with_context(|| {
-        format!(
-            "{} has no '{label}' clip to use as the reference pose. Add a single frame clip with that name.",
-            path.display()
-        )
-    })?;
-    Ok(clip.pose(&scene.defaults, clip.start()))
+    if let Some(clip) = posing.clips.iter().find(|clip| clip.name == label) {
+        return Ok(clip.pose(&posing.scene.defaults, clip.start()));
+    }
+    say!(
+        "{} has no '{label}' clip, so it is read in a generated T-pose",
+        path.display()
+    );
+    Ok(pose::t_pose(
+        posing.scene,
+        &bind,
+        posing.systems,
+        |name| posing.skeleton.find(posing.scene, name),
+        posing.facing,
+    ))
 }
 
 /// The cached classification, or a fresh one that gets cached for next time.

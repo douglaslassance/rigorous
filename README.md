@@ -1,6 +1,6 @@
 # rigorous
 
-A command line toolkit for rigging GLB characters. It currently covers animation retargeting.
+A command line toolkit for rigged GLB characters. It defines a [skeleton spec](SPEC.md) in which each bone's name says what part of the body it is, checks rigs against it, fixes them to it, and retargets animation between any two rigs, whether they follow it or not.
 
 ## Install
 
@@ -10,11 +10,38 @@ brew install douglaslassance/douglaslassance-tap/rigorous
 
 Binaries for Linux and Windows are on the [releases page](https://github.com/douglaslassance/rigorous/releases). To build from a clone instead, run `cargo install --path .`.
 
-Classifying a rig the first time needs [Ollama](https://ollama.com) running locally with the model pulled.
+A rig whose names follow neither the spec nor a convention rigorous knows is classified once, which needs [Ollama](https://ollama.com) running locally with the model pulled.
 
 ```bash
 ollama pull qwen2.5:32b
 ```
+
+## Quick start
+
+```bash
+rigorous fix character.glb
+rigorous check assets/*.glb
+rigorous retarget walk.glb character.glb --pose t-pose
+```
+
+`fix` renames a fresh rig to the spec, drops its helper bones and adds the bones the project requires. `check` exits with 1 when any file breaks the spec, so it can guard a repository in CI. `retarget` copies every clip of `walk.glb` onto the character.
+
+## Bone names
+
+A name is the path from a system down to the bone, its words capitalized and joined by `_`, the side last.
+
+| Name | Bone |
+|---|---|
+| `Spine_Pelvis` | The pelvis, which parents the legs |
+| `Spine_Joint1`, `Spine_Joint2` | The spine, from the pelvis up |
+| `Head_Neck`, `Head` | A neck of one bone, and the head |
+| `Arm_Upper_L`, `Arm_Lower_L`, `Arm_Hand_L` | The left arm |
+| `Arm_Hand_Finger2_Joint3_L` | The last joint of the left middle finger |
+| `Leg_Foot_R`, `Leg_Ball_R` | The right foot and its toe base |
+| `Arm1_Upper_L`, `Arm2_Upper_L` | The upper and lower left arms of a four-armed character |
+| `Tail_Joint1` | The first joint of a tail, or of any other chain |
+
+A word takes a number only when siblings share it, and a part whose chain has one bone leaves out `Joint`, so a plain humanoid reads without a single digit outside its spine and fingers. [SPEC.md](SPEC.md) has every rule, the rest pose and how control rigs are named.
 
 ## Commands
 
@@ -37,9 +64,23 @@ Commands that write update the file in place unless `-o` is given. Put options a
 - `check` reports where each file breaks the [skeleton spec](SPEC.md) and exits with 1 when any does. `--naming` narrows it to bone names, sides and instance numbers, `--hierarchy` to the armature node, the root bone and the bones the project requires, and `--orientation` to bone axes, the pelvis, scale and where the character stands.
 - `fix` repairs what `check` would report, then checks the result. `--naming` renames bones to the spec, and `--hierarchy` drops helper bones, handing their skin weights to the bone above them, leaves the skeleton under one armature node and adds any bone the project requires. A helper that carries weights is only dropped when the rig's convention says it plays no part. `--orientation` is not built yet, so `fix` reports what it leaves.
 
-A `.rigorous.toml` in the file's folder or any folder above it sets the project's rigging rules, such as which bones keep their names and which every rig needs. See [the spec](SPEC.md#project-file).
-
 rigorous never stores its own data, such as bone classifications, in your files.
+
+## Project file
+
+A `.rigorous.toml` in the file's folder or any folder above it sets the project's rules. Command line options win over it.
+
+```toml
+spec = "rigorous/1"
+armature = "Armature"
+keep = ["hitbox*"]
+require = ["Hitbox"]
+```
+
+- `spec` is the version of the spec the project follows.
+- `armature` names the scene node above the skeleton, which has to match on every character that shares clips.
+- `keep` lists patterns of bones that keep their names, where `*` matches anything and case is ignored.
+- `require` lists bones every rig needs. `check` reports a missing one and `fix` adds it at the armature's origin.
 
 ## How retargeting works
 

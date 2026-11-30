@@ -18,6 +18,7 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Word {
     Pelvis,
+    /// A chain's bone, left out after a part whose chain has only one.
     Joint,
     Neck,
     Jaw,
@@ -165,10 +166,14 @@ impl BoneName {
         for position in 0..self.len() {
             let number = self.number_at(position);
             let word = self.word_at(position);
-            words.push(if number != 1 || numbered(position) {
-                format!("{word}{number}")
-            } else {
+            let alone = number == 1 && !numbered(position);
+            if alone && position > 1 && self.parts[position - 1].0 == Word::Joint {
+                continue;
+            }
+            words.push(if alone {
                 word
+            } else {
+                format!("{word}{number}")
             });
         }
         if let Some(side) = self.side {
@@ -211,7 +216,7 @@ impl fmt::Display for System {
     }
 }
 
-/// The name as it reads when nothing shares it, every 1 left out.
+/// The name as it reads when nothing shares it, every 1 and a lone Joint left out.
 impl fmt::Display for BoneName {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str(&self.write(|_| false))
@@ -232,7 +237,7 @@ pub fn numbering(bones: &[BoneName]) -> BTreeMap<Siblings, BTreeSet<u32>> {
     numbers
 }
 
-/// Each bone's name as the spec writes it, with a number only where siblings share its word.
+/// Each bone's name as the spec writes it, with a number or a Joint only where siblings share its word.
 pub fn canonical(bones: &[BoneName]) -> Vec<String> {
     let numbers = numbering(bones);
     bones
@@ -454,13 +459,20 @@ pub fn parse(name: &str) -> Result<Spec, String> {
                 .ok_or_else(|| format!("{text} is not a part of {kind}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let bone = BoneName {
+    let mut bone = BoneName {
         kind,
         number: *number,
         parts,
         side,
     };
-    let words: Vec<Word> = bone.parts.iter().map(|&(word, _)| word).collect();
+    let mut words: Vec<Word> = bone.parts.iter().map(|&(word, _)| word).collect();
+    if !words.is_empty()
+        && !fits(&bone.kind, &words)
+        && fits(&bone.kind, &[words.as_slice(), &[Word::Joint]].concat())
+    {
+        words.push(Word::Joint);
+        bone.parts.push((Word::Joint, 1));
+    }
     if !fits(&bone.kind, &words) {
         let example = match bone.kind {
             Kind::Spine => "Spine_Joint1".to_owned(),
@@ -545,7 +557,7 @@ mod tests {
         "Spine_Pelvis",
         "Spine_Joint3",
         "Head",
-        "Head_Neck_Joint",
+        "Head_Neck",
         "Head_Jaw",
         "Head_Eye_L",
         "Head_Eye",
@@ -556,7 +568,7 @@ mod tests {
         "Arm2_Lower_R",
         "Arm_Hand_L",
         "Arm_Hand2_L",
-        "Arm_Hand_Thumb_Joint_L",
+        "Arm_Hand_Thumb_L",
         "Arm2_Hand_Finger3_Joint2_L",
         "Arm_Upper_Twist_L",
         "Leg_Upper_L",
@@ -564,6 +576,7 @@ mod tests {
         "Leg_Ball_L",
         "Leg_Lower2_L",
         "Leg_Foot_Toe_Joint2_L",
+        "Leg_Foot_Toe_R",
         "Leg_Lower_Twist2_R",
         "Tail_Joint4",
         "Ear_Joint3_L",
@@ -586,6 +599,16 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_of_one_is_named_by_its_part() {
+        assert_eq!(parse("Head_Neck"), parse("Head_Neck_Joint1"));
+        assert_eq!(parse("Leg_Foot_Toe_L"), parse("Leg_Foot_Toe_Joint1_L"));
+        assert_eq!(
+            parse("Arm_Hand_Finger2_L"),
+            parse("Arm_Hand_Finger2_Joint_L")
+        );
+    }
+
+    #[test]
     fn writes_numbers_only_beside_siblings() {
         let bones: Vec<BoneName> = [
             "Arm1_Upper_L",
@@ -593,8 +616,10 @@ mod tests {
             "Arm1_Upper_R",
             "Arm1_Hand_Finger_Joint1_R",
             "Arm1_Hand_Finger_Joint2_R",
+            "Arm1_Hand_Thumb_Joint1_R",
             "Head1",
             "Head1_Eye1_L",
+            "Tail_Joint1",
         ]
         .iter()
         .map(|name| match parse(name) {
@@ -610,8 +635,10 @@ mod tests {
                 "Arm1_Upper_R",
                 "Arm1_Hand_Finger_Joint1_R",
                 "Arm1_Hand_Finger_Joint2_R",
+                "Arm1_Hand_Thumb_R",
                 "Head",
                 "Head_Eye_L",
+                "Tail_Joint",
             ]
         );
     }
@@ -660,10 +687,10 @@ mod tests {
         let names = spec_names(&systems).unwrap();
         assert_eq!(names["Hips"], "Spine_Pelvis");
         assert_eq!(names["Spine01"], "Spine_Joint2");
-        assert_eq!(names["neck"], "Head_Neck_Joint");
+        assert_eq!(names["neck"], "Head_Neck");
         assert_eq!(names["Head"], "Head");
         assert_eq!(names["RightHandIndex2"], "Arm_Hand_Finger1_Joint2_R");
-        assert_eq!(names["RightHandMiddle1"], "Arm_Hand_Finger2_Joint_R");
+        assert_eq!(names["RightHandMiddle1"], "Arm_Hand_Finger2_R");
     }
 
     #[test]
@@ -685,7 +712,8 @@ mod tests {
             "Spine",
             "Spine__Joint1",
             "Tail",
-            "Head_Neck",
+            "Head_Jaw_Joint",
+            "Arm_Hand_L_Joint",
         ] {
             assert!(parse(name).is_err(), "{name} should not parse");
         }

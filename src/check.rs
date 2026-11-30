@@ -332,7 +332,7 @@ impl Rig<'_> {
         depth
     }
 
-    /// Numbers count from 1 without gaps and only beside siblings, systems top down, then front to back.
+    /// Numbers count from 1 without gaps and appear only beside siblings, as does a part's Joint, systems top down, then front to back.
     fn order(&self) -> Vec<Finding> {
         let joints: Vec<usize> = self.bones.keys().copied().collect();
         let bones: Vec<BoneName> = self.bones.values().cloned().collect();
@@ -352,7 +352,7 @@ impl Rig<'_> {
                 findings.push(Finding {
                     rule: Rule::Order,
                     message: format!(
-                        "{name} is written {written}, numbered only beside siblings of its name"
+                        "{name} is written {written}, counted only beside siblings of its name"
                     ),
                 });
             }
@@ -804,12 +804,9 @@ mod tests {
             messages.contains(&"Arm1_L sits below Arm2_L, so their numbers are swapped".into())
         );
         assert!(messages.contains(&"Arm4_Upper_R counts Arms with no Arm3".into()));
-        assert!(
-            messages.contains(
-                &"Leg1_Upper_L is written Leg_Upper_L, numbered only beside siblings of its name"
-                    .into()
-            )
-        );
+        assert!(messages.contains(
+            &"Leg1_Upper_L is written Leg_Upper_L, counted only beside siblings of its name".into()
+        ));
         assert_eq!(messages.len(), 3);
     }
 

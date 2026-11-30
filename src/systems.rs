@@ -458,7 +458,7 @@ mod tests {
             ("Arm_Upper_L", Some("Spine_Joint")),
             ("Arm_Lower_L", Some("Arm_Upper_L")),
             ("Arm_Hand_L", Some("Arm_Lower_L")),
-            ("Arm_Hand_Finger2_Joint_L", Some("Arm_Hand_L")),
+            ("Arm_Hand_Finger2_L", Some("Arm_Hand_L")),
             ("Hitbox", None),
         ]
         .into_iter()

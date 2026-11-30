@@ -31,6 +31,7 @@ side   = "L" | "R"
 - Any part can repeat. An arm that forks into two hands has `Arm_Hand1_L` and `Arm_Hand2_L`, and a leg with an extra segment has `Leg_Lower1_L` and `Leg_Lower2_L`. Adding a second of something renames the first, so `Arm_Upper_L` becomes `Arm1_Upper_L`, and that character's clips need exporting again or retargeting.
 - Instances of a system are numbered from the top down, then front to back, and a mirrored pair shares its number. `Arm1` is the upper pair of arms and `Arm2` the lower pair, `Leg1` the front legs of a quadruped and `Leg2` its hind legs. A midline head between a pair of heads is `Head1`, and the pair is `Head2_L` and `Head2_R`.
 - A chain is made of joints, numbered from its root. `Spine_Joint1` sits on the pelvis, and a tail of one bone is `Tail_Joint`.
+- A part whose chain has one bone leaves `Joint` out, as a word does its `1`. A one-bone neck is `Head_Neck` and a one-bone thumb `Arm_Hand_Thumb_L`, the same bones as `Head_Neck_Joint1` and `Arm_Hand_Thumb_Joint1_L`. A whole system keeps it, so a word alone like `Hips` never passes for a chain.
 - Digits belong to their hand or foot, eyes and the jaw to their head, and twist bones to the limb segment they twist, as in `Arm_Hand_Finger1_Joint2_L` or `Leg_Upper_Twist_L`.
 - The thumb is `Thumb`. Other fingers are numbered from the thumb side, so a human index finger is `Finger1` and the pinky `Finger4`. Toes are numbered from the big toe. Digit joints start at the bone nearest the wrist or ankle.
 - Eyes are the only part with a side of their own. A midline head's eyes take it, as in `Head_Eye_L`, and a third eye between them is `Head_Eye`. Each side numbers its eyes from the top down, then front to back. A head with a side keeps its eyes on that side, numbered from the inside out, so the left head's are `Head_Eye1_L` and `Head_Eye2_L`. `Head_Eye_L` belongs to a midline head when the rig has one.
@@ -43,7 +44,7 @@ A Meshy humanoid, which `fix` renames like this.
 |---|---|
 | `Hips` | `Spine_Pelvis` |
 | `Spine02`, `Spine01`, `Spine` | `Spine_Joint1`, `Spine_Joint2`, `Spine_Joint3` |
-| `neck`, `Head` | `Head_Neck_Joint`, `Head` |
+| `neck`, `Head` | `Head_Neck`, `Head` |
 | `head_end` | dropped |
 | `headfront` | dropped, its weights moved to `Head` |
 | `LeftShoulder`, `LeftArm`, `LeftForeArm`, `LeftHand` | `Arm_Shoulder_L`, `Arm_Upper_L`, `Arm_Lower_L`, `Arm_Hand_L` |
@@ -53,7 +54,7 @@ A character with two heads, four arms, a thumb and two fingers on each hand, and
 
 ```
 Spine_Pelvis              Spine_Joint1              Spine_Joint2   Spine_Joint3
-Head_Neck_Joint_L         Head_L                    Head_Jaw_L     Head_Eye1_L    Head_Eye2_L
+Head_Neck_L               Head_L                    Head_Jaw_L     Head_Eye1_L    Head_Eye2_L
 Arm1_Shoulder_L           Arm1_Upper_L              Arm1_Lower_L   Arm1_Hand_L
 Arm1_Hand_Thumb_Joint1_L  Arm1_Hand_Thumb_Joint2_L
 Arm1_Hand_Finger1_Joint1_L  Arm1_Hand_Finger1_Joint2_L  Arm1_Hand_Finger2_Joint1_L  Arm1_Hand_Finger2_Joint2_L

@@ -113,7 +113,11 @@ pub fn check(
     let world = scene.world_matrices(&scene.defaults);
     let positions: Vec<Vec3> = world.iter().map(|m| m.w_axis.truncate()).collect();
     let ups = world.iter().map(|&m| rotation_of(m) * Vec3::Y).collect();
-    let heights = skeleton.joints.iter().map(|&joint| positions[joint].y);
+    let heights = skeleton
+        .joints
+        .iter()
+        .filter(|&&joint| !project.keeps(&scene.names[joint]))
+        .map(|&joint| positions[joint].y);
     let (low, high) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), y| {
         (low.min(y), high.max(y))
     });
@@ -820,6 +824,26 @@ mod tests {
             ("Hitbox", None, [0.0, 0.0, 0.0], UP),
         ]);
         assert_eq!(check(&scene, &skeleton, &project, None), Vec::new());
+    }
+
+    #[test]
+    fn kept_bones_leave_the_tolerances_alone() {
+        let nodes = [
+            ("Spine_Pelvis", None, [0.0, 1.0, 0.0], UP),
+            ("Spine_Joint", Some(0), [0.0, 1.0, 0.0], UP),
+        ];
+        let (scene, skeleton) = rig(&nodes);
+        let lone = check(
+            &scene,
+            &skeleton,
+            &Project::default(),
+            Some(stance(0.0, [0.05, 0.0])),
+        );
+        let (scene, skeleton) = rig(&[nodes[0], nodes[1], ("Hitbox", None, [0.0, -1.0, 0.0], UP)]);
+        let project = Project::parse("require = [\"Hitbox\"]").unwrap();
+        let kept = check(&scene, &skeleton, &project, Some(stance(0.0, [0.05, 0.0])));
+        assert_eq!(rules_of(&lone), vec![Rule::Origin]);
+        assert_eq!(rules_of(&kept), vec![Rule::Origin]);
     }
 
     #[test]

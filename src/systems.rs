@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Side {
     L,
     R,
@@ -172,7 +172,133 @@ fn side(value: Option<&Value>) -> Side {
     }
 }
 
-/// Bones keyed by anatomical role, such as `arm.L.forearm` or `finger.R.index`.
+/// The systems of a rig whose names follow the spec, read without a model, or nothing when no pelvis does.
+pub fn from_spec_names(bones: &[(String, Option<String>)]) -> Option<Vec<System>> {
+    use crate::names::{self, BoneName, FINGERS, Kind, Spec, Word};
+    let parents: HashMap<&str, Option<&str>> = bones
+        .iter()
+        .map(|(name, parent)| (name.as_str(), parent.as_deref()))
+        .collect();
+    let named: BTreeMap<BoneName, String> = bones
+        .iter()
+        .filter_map(|(name, _)| match names::parse(name) {
+            Ok(Spec::Bone(bone)) => Some((bone, name.clone())),
+            _ => None,
+        })
+        .collect();
+    let get = |kind: Kind, side: Option<Side>, parts: &[(Word, u32)]| {
+        named
+            .get(&BoneName {
+                kind,
+                number: 1,
+                parts: parts.to_vec(),
+                side,
+            })
+            .cloned()
+    };
+    let joints = |kind: Kind, side: Option<Side>, above: &[(Word, u32)]| -> Vec<String> {
+        (1..)
+            .map_while(|joint| {
+                let mut parts = above.to_vec();
+                parts.push((Word::Joint, joint));
+                get(kind.clone(), side, &parts)
+            })
+            .collect()
+    };
+    let pelvis = get(Kind::Spine, None, &[(Word::Pelvis, 1)])?;
+    let parent_of = |bone: &str| parents.get(bone).copied().flatten().map(str::to_owned);
+    let mut systems = vec![System::Spine {
+        pelvis: Some(pelvis),
+        vertebrae: joints(Kind::Spine, None, &[]),
+    }];
+    if let Some(head) = get(Kind::Head, None, &[]) {
+        let neck = get(Kind::Head, None, &[(Word::Neck, 1), (Word::Joint, 1)]);
+        systems.push(System::Head {
+            parent: parent_of(neck.as_deref().unwrap_or(&head)),
+            neck,
+            head,
+        });
+    }
+    for side in [Side::L, Side::R] {
+        let limb = |kind: Kind, word: Word| get(kind, Some(side), &[(word, 1)]);
+        if let (Some(upper_arm), Some(forearm), Some(hand)) = (
+            limb(Kind::Arm, Word::Upper),
+            limb(Kind::Arm, Word::Lower),
+            limb(Kind::Arm, Word::Hand),
+        ) {
+            let shoulder = limb(Kind::Arm, Word::Shoulder);
+            systems.push(System::Arm {
+                side,
+                parent: parent_of(shoulder.as_deref().unwrap_or(&upper_arm)),
+                shoulder,
+                upper_arm,
+                forearm,
+                hand: hand.clone(),
+            });
+            let digits = std::iter::once(("thumb", Word::Thumb, 1)).chain(
+                (1..)
+                    .zip(FINGERS)
+                    .map(|(finger, name)| (name, Word::Finger, finger)),
+            );
+            for (name, word, number) in digits {
+                let chain = joints(Kind::Arm, Some(side), &[(Word::Hand, 1), (word, number)]);
+                if let Some(first) = chain.first() {
+                    systems.push(System::Finger {
+                        name: name.to_owned(),
+                        side,
+                        parent: parent_of(first),
+                        chain,
+                    });
+                }
+            }
+        }
+        if let (Some(upper_leg), Some(lower_leg), Some(foot)) = (
+            limb(Kind::Leg, Word::Upper),
+            limb(Kind::Leg, Word::Lower),
+            limb(Kind::Leg, Word::Foot),
+        ) {
+            systems.push(System::Leg {
+                side,
+                parent: parent_of(&upper_leg),
+                upper_leg,
+                lower_leg,
+                foot,
+                toe: limb(Kind::Leg, Word::Ball),
+            });
+        }
+    }
+    Some(systems)
+}
+
+/// The same systems with their bones renamed, dropping any bone `bone_names` lacks.
+pub fn renamed(
+    systems: &[System],
+    renames: &BTreeMap<String, String>,
+    bone_names: &[String],
+) -> Vec<System> {
+    let mut value = serde_json::to_value(systems).unwrap_or_default();
+    rename_strings(&mut value, renames);
+    parse(&value, bone_names)
+}
+
+fn rename_strings(value: &mut Value, renames: &BTreeMap<String, String>) {
+    match value {
+        Value::String(text) => {
+            if let Some(name) = renames.get(text.as_str()) {
+                *text = name.clone();
+            }
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| rename_strings(item, renames)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|field| rename_strings(field, renames)),
+        _ => {}
+    }
+}
+
+/// Bones keyed by anatomical role, such as `arm_l.forearm` or `finger_r.index`.
 pub fn roles(systems: &[System]) -> BTreeMap<String, Vec<String>> {
     let mut roles = BTreeMap::new();
     let mut add = |role: String, bones: Vec<String>| {
@@ -321,6 +447,26 @@ mod tests {
             text,
             r#"[{"type":"head","parent":null,"neck":null,"head":"Head"}]"#
         );
+    }
+
+    #[test]
+    fn reads_a_spec_rig_from_its_names_alone() {
+        let bones: Vec<(String, Option<String>)> = [
+            ("Spine_Pelvis", None),
+            ("Spine_Joint", Some("Spine_Pelvis")),
+            ("Head", Some("Spine_Joint")),
+            ("Arm_Upper_L", Some("Spine_Joint")),
+            ("Arm_Lower_L", Some("Arm_Upper_L")),
+            ("Arm_Hand_L", Some("Arm_Lower_L")),
+            ("Arm_Hand_Finger2_L", Some("Arm_Hand_L")),
+            ("Hitbox", None),
+        ]
+        .into_iter()
+        .map(|(name, parent)| (name.to_owned(), parent.map(str::to_owned)))
+        .collect();
+        let systems = from_spec_names(&bones).unwrap();
+        assert_eq!(summary(&systems), "spine(1), head, arm.L, finger.L.middle");
+        assert!(from_spec_names(&bones[1..]).is_none());
     }
 
     #[test]

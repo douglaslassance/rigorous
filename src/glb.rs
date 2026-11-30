@@ -11,6 +11,7 @@ const VERSION: u32 = 2;
 const CHUNK_JSON: u32 = 0x4E4F_534A;
 const CHUNK_BIN: u32 = 0x004E_4942;
 const FLOAT: u32 = 5126;
+const UNSIGNED_SHORT: u32 = 5123;
 
 /// Extensions whose accessor and buffer view references the cleanup knows how to follow.
 const UNDERSTOOD_EXTENSION_PREFIXES: &[&str] = &[
@@ -220,6 +221,7 @@ impl Glb {
             "SCALAR" => 1,
             "VEC3" => 3,
             "VEC4" => 4,
+            "MAT4" => 16,
             other => bail!("cannot append accessor of type {other}"),
         };
         self.ensure_bin_buffer()?;
@@ -253,6 +255,34 @@ impl Glb {
         }
         let accessors = self.array_mut("accessors");
         accessors.push(accessor);
+        Ok(accessors.len() - 1)
+    }
+
+    /// Append unsigned shorts, such as joint indices, as a new buffer view and accessor.
+    pub fn append_accessor_u16(&mut self, values: &[u16], kind: &str) -> Result<usize> {
+        let width = match kind {
+            "SCALAR" => 1,
+            "VEC4" => 4,
+            other => bail!("cannot append unsigned short accessor of type {other}"),
+        };
+        self.ensure_bin_buffer()?;
+        while !self.bin.len().is_multiple_of(4) {
+            self.bin.push(0);
+        }
+        let offset = self.bin.len();
+        for value in values {
+            self.bin.extend(value.to_le_bytes());
+        }
+        let views = self.array_mut("bufferViews");
+        views.push(json!({"buffer": 0, "byteOffset": offset, "byteLength": values.len() * 2}));
+        let view = views.len() - 1;
+        let accessors = self.array_mut("accessors");
+        accessors.push(json!({
+            "bufferView": view,
+            "componentType": UNSIGNED_SHORT,
+            "count": values.len() / width,
+            "type": kind,
+        }));
         Ok(accessors.len() - 1)
     }
 

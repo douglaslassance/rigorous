@@ -43,6 +43,8 @@ impl<'a> Rig<'a> {
 pub struct Mapping {
     pub rotations: Vec<(usize, usize)>,
     pub translations: Vec<(usize, usize)>,
+    /// Bones of the same name in both rigs that follow the source whole, their moves and size scaled.
+    pub followers: Vec<(usize, usize)>,
 }
 
 pub fn parse_facing(text: &str) -> Result<Vec3> {
@@ -61,7 +63,7 @@ pub fn facing_rotation(source: Vec3, target: Vec3) -> Quat {
     Quat::from_rotation_y(yaw(target) - yaw(source))
 }
 
-/// Resample `clip` onto the target rig, keying rotations and root translations only.
+/// Resample `clip` onto the target rig, keying rotations, root translations and followers.
 pub fn retarget(
     clip: &Clip,
     source: &Rig,
@@ -80,8 +82,13 @@ pub fn retarget(
     for &(source_node, target_node) in &mapping.translations {
         translation_source[target_node] = Some(source_node);
     }
+    let mut follow_source = vec![None; count];
+    for &(source_node, target_node) in &mapping.followers {
+        follow_source[target_node] = Some(source_node);
+    }
     let mut rotation_values = vec![Vec::new(); count];
     let mut translation_values = vec![Vec::new(); count];
+    let mut scale_values = vec![Vec::new(); count];
     let mut previous: Vec<Option<Quat>> = vec![None; count];
     for &time in &times {
         let source_matrices = source
@@ -96,7 +103,7 @@ pub fn retarget(
                 .map(|parent| world_matrices[parent])
                 .unwrap_or(Mat4::IDENTITY);
             let parent_rotation = rotation_of(parent_matrix);
-            if let Some(source_node) = rotation_source[node] {
+            if let Some(source_node) = rotation_source[node].or(follow_source[node]) {
                 let delta = source_rotations[source_node]
                     * source.reference_rotations[source_node].inverse();
                 let desired = facing * delta * facing.inverse() * target.reference_rotations[node];
@@ -108,7 +115,14 @@ pub fn retarget(
                 local[node].rotation = rotation;
                 rotation_values[node].extend(rotation.to_array());
             }
-            if let Some(source_node) = translation_source[node] {
+            if let Some(source_node) = follow_source[node] {
+                let (source_scale, _, _) =
+                    source_matrices[source_node].to_scale_rotation_translation();
+                let (parent_scale, _, _) = parent_matrix.to_scale_rotation_translation();
+                local[node].scale = source_scale * scale / parent_scale;
+                scale_values[node].extend(local[node].scale.to_array());
+            }
+            if let Some(source_node) = translation_source[node].or(follow_source[node]) {
                 let offset = source_matrices[source_node].w_axis.truncate()
                     - source.reference_positions[source_node];
                 let desired = target.reference_positions[node] + facing * (offset * scale);
@@ -142,6 +156,14 @@ pub fn retarget(
                 Property::Rotation,
                 std::mem::take(&mut rotation_values[node]),
                 4,
+            ));
+        }
+        if !scale_values[node].is_empty() {
+            channels.push(channel(
+                node,
+                Property::Scale,
+                std::mem::take(&mut scale_values[node]),
+                3,
             ));
         }
     }
@@ -199,6 +221,7 @@ mod tests {
         Mapping {
             rotations: vec![(1, 1), (2, 2)],
             translations: vec![(1, 1)],
+            followers: Vec::new(),
         }
     }
 
@@ -252,6 +275,38 @@ mod tests {
         assert!(world[2].abs_diff_eq(expected, 1e-5) || world[2].abs_diff_eq(-expected, 1e-5));
         let hips = target_scene.world_matrices(&pose)[1].w_axis.truncate();
         assert!(hips.abs_diff_eq(Vec3::new(0.0, 2.0, 1.0), 1e-4));
+    }
+
+    #[test]
+    fn a_follower_moves_and_grows_with_the_target() {
+        let scene = Scene::new(&rig_json(Quat::IDENTITY, 1.0, 1.0)).unwrap();
+        let rig = Rig::new(&scene, &scene.defaults);
+        let clip = clip(
+            &[Quat::IDENTITY, Quat::from_rotation_z(0.7)],
+            &[Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.8, 0.3)],
+        );
+        let mut followed = mapping();
+        followed.followers.push((3, 3));
+        let channels = retarget(&clip, &rig, &rig, &followed, Quat::IDENTITY, 2.0);
+        let mut pose = scene.defaults.clone();
+        for channel in &channels {
+            let values = &channel.values[channel.width..channel.width * 2];
+            match channel.property {
+                Property::Rotation => pose[channel.node].rotation = Quat::from_slice(values),
+                Property::Translation => pose[channel.node].translation = Vec3::from_slice(values),
+                Property::Scale => pose[channel.node].scale = Vec3::from_slice(values),
+                Property::Weights => {}
+            }
+        }
+        let source = scene.world_matrices(&clip.pose(&scene.defaults, 1.0))[3];
+        let (scale, _, position) = scene.world_matrices(&pose)[3].to_scale_rotation_translation();
+        let expected = rig.reference_positions[3]
+            + (source.w_axis.truncate() - rig.reference_positions[3]) * 2.0;
+        assert!(
+            position.abs_diff_eq(expected, 1e-4),
+            "{position} {expected}"
+        );
+        assert!(scale.abs_diff_eq(Vec3::splat(2.0), 1e-4));
     }
 
     #[test]

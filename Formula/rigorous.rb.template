@@ -1,0 +1,30 @@
+class Rigorous < Formula
+  desc "Command-line toolkit for rigging GLB characters"
+  homepage "https://github.com/douglaslassance/rigorous"
+  # The Apple Silicon build is the default URL, which brew readall needs on every platform.
+  url "https://github.com/douglaslassance/rigorous/releases/download/{{VERSION}}/rigorous-{{VERSION}}-aarch64-apple-darwin.tar.gz"
+  sha256 "{{SHA256_AARCH64_APPLE_DARWIN}}"
+
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
+  # Linux and Windows users take the binaries from the GitHub release.
+  depends_on :macos
+
+  on_macos do
+    on_intel do
+      url "https://github.com/douglaslassance/rigorous/releases/download/{{VERSION}}/rigorous-{{VERSION}}-x86_64-apple-darwin.tar.gz"
+      sha256 "{{SHA256_X86_64_APPLE_DARWIN}}"
+    end
+  end
+
+  def install
+    bin.install "rigorous"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/rigorous --version")
+  end
+end

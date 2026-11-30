@@ -22,6 +22,8 @@ ollama pull qwen2.5:32b
 rigorous retarget <source> <destination> [--mode replace|add|update] [--pose SOURCE [DESTINATION]] [--facing SOURCE [DESTINATION]] [-o OUTPUT]
 rigorous classify <file> [--force]
 rigorous info <file>
+rigorous check <file>... [--naming] [--hierarchy] [--orientation]
+rigorous fix <file> [--naming] [--hierarchy] [--orientation] [-o OUTPUT]
 ```
 
 Commands that write update the file in place unless `-o` is given. Put options after the file arguments.
@@ -32,6 +34,10 @@ Commands that write update the file in place unless `-o` is given. Put options a
   - `update` keeps them and overwrites the ones a source clip shares a name with.
 - `classify` maps the rig's bones to anatomical roles, caches the result and prints where the cache file is.
 - `info` prints the skeleton, the cached classification and the clips.
+- `check` reports where each file breaks the [skeleton spec](SPEC.md) and exits with 1 when any does. `--naming` narrows it to bone names, sides and instance numbers, `--hierarchy` to the armature node and the root bone, and `--orientation` to bone axes, the pelvis, scale and where the character stands.
+- `fix` repairs what `check` would report, then checks the result. `--naming` renames bones to the spec, and `--hierarchy` drops helper bones, handing their skin weights to the bone above them, and leaves the skeleton under one armature node. A helper that carries weights is only dropped when the rig's convention says it plays no part. `--orientation` is not built yet, so `fix` reports what it leaves.
+
+A `.rigorous.toml` in the file's folder or any folder above it sets the project's rigging rules, such as which bones keep their names. See [the spec](SPEC.md#project-file).
 
 rigorous never stores its own data, such as bone classifications, in your files.
 
@@ -45,9 +51,9 @@ When they don't (one in a T-pose and the other in an A-pose, for example), give 
 
 ### Bone mapping
 
-Bones are classified into rig systems (spine, arms, legs, head and fingers) with the same prompts and schema as the [yello](https://github.com/playsthetic/yello) Blender extension. Two rigs are then paired role by role. Chains of different lengths, such as a three bone spine onto a two bone spine, are spread end to end.
+A rig whose names follow the [spec](SPEC.md) is read from its names alone. A rig in a known convention, so far Meshy's default skeleton, is read from a table. Any other rig is classified into rig systems (spine, arms, legs, head and fingers) with the same prompts and schema as the [yello](https://github.com/playsthetic/yello) Blender extension. Two rigs are then paired role by role. Chains of different lengths, such as a three bone spine onto a two bone spine, are spread end to end.
 
-Classifications are cached on your machine (`~/Library/Caches/rigorous` on macOS, `~/.cache/rigorous` on Linux, or `RIGOROUS_CACHE`), keyed by the skeleton's bone names and hierarchy. Each rig is classified once, and renaming or reparenting a bone classifies it again. Edit a cache file to fix a wrong mapping.
+Classifications are cached on your machine (`~/Library/Caches/rigorous` on macOS, `~/.cache/rigorous` on Linux, or `RIGOROUS_CACHE`), keyed by the skeleton's bone names and hierarchy. Each rig is classified once, and renaming or reparenting a bone classifies it again. Edit a cache file to fix a wrong mapping. `fix` caches the classification of the rig it writes too.
 
 ### Retargeting
 

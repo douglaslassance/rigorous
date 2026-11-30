@@ -10,4 +10,5 @@ dirs = "7.0.0"
 glam = "0.34.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ureq = { version = "2", features = ["json"] }

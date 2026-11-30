@@ -86,7 +86,9 @@ impl Character {
         let glb = Glb::read(path).unwrap();
         let scene = Scene::new(&glb.json).unwrap();
         let skeleton = Skeleton::new(&glb, &scene);
-        let systems = cache::load_from(cache, &skeleton.bones_with_parents(&scene))
+        let bones = skeleton.bones_with_parents(&scene);
+        let systems = systems::from_spec_names(&bones)
+            .or_else(|| cache::load_from(cache, &bones))
             .expect("the workspace caches every fixture's classification");
         let clips = animation::read_clips(&glb).unwrap();
         Self {
@@ -388,6 +390,71 @@ fn classify_reads_the_cache_and_leaves_the_file_alone() {
     assert!(output.contains("(cached, pass --force"));
     assert!(output.contains(text(&workspace.cache)));
     assert_eq!(std::fs::read(&workspace.paths[0]).unwrap(), before);
+}
+
+#[test]
+fn check_reports_how_a_rig_breaks_the_spec_and_exits_with_1() {
+    let workspace = workspace("check", &["blue_goblin.glb"]);
+    let file = text(&workspace.paths[0]);
+    let output = workspace.run(&["check", file]);
+    assert_eq!(output.status.code(), Some(1));
+    let printed = stdout(&output);
+    assert!(printed.contains("24 bones break the spec"), "{printed}");
+    assert!(
+        printed.contains("hangs under RootNode/Armature"),
+        "{printed}"
+    );
+    let naming = stdout(&workspace.run(&["check", "--hierarchy", file]));
+    assert!(!naming.contains("break the spec"), "{naming}");
+
+    let directory = workspace.paths[0].parent().unwrap();
+    std::fs::write(
+        directory.join(".rigorous.toml"),
+        "keep = [\"head*\"]\narmature = \"RootNode\"\n",
+    )
+    .unwrap();
+    let printed = stdout(&workspace.run(&["check", file]));
+    assert!(printed.contains("21 bones break the spec"), "{printed}");
+}
+
+#[test]
+fn fix_renames_drops_helpers_and_leaves_a_rig_that_passes_check() {
+    let workspace = workspace("fix", &["blue_goblin.glb"]);
+    let file = text(&workspace.paths[0]);
+    let output = workspace.run(&["fix", file]);
+    let printed = stdout(&output);
+    assert!(output.status.success(), "{printed}{}", stderr(&output));
+    assert!(printed.contains("Renamed 22 bones"), "{printed}");
+    assert!(printed.contains("Dropped head_end, headfront"), "{printed}");
+    assert!(printed.contains("follows rigorous/1"), "{printed}");
+    assert!(workspace.run(&["check", file]).status.success());
+    let again = stdout(&workspace.run(&["fix", file]));
+    assert!(again.contains("Nothing to fix"), "{again}");
+}
+
+#[test]
+fn fixed_rigs_retarget_from_their_names_alone() {
+    let workspace = workspace("fixed_retarget", &["blue_goblin.glb", "green_goblin.glb"]);
+    let paths = &workspace.paths;
+    for path in paths {
+        assert!(workspace.run(&["fix", text(path)]).status.success());
+    }
+    std::fs::remove_dir_all(&workspace.cache).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rigorous"))
+        .env(cache::DIRECTORY_VARIABLE, &workspace.cache)
+        .env("OLLAMA_HOST", "127.0.0.1:9")
+        .args(["retarget", text(&paths[0]), text(&paths[1])])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Mapped 22 bones"));
+    assert_world_motion_matches(
+        &workspace.character(&paths[0]),
+        &workspace.character(&paths[1]),
+        "Squat",
+        None,
+        Quat::IDENTITY,
+    );
 }
 
 #[test]

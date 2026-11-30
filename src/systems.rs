@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Side {
     L,
     R,
@@ -172,7 +172,131 @@ fn side(value: Option<&Value>) -> Side {
     }
 }
 
-/// Bones keyed by anatomical role, such as `arm.L.forearm` or `finger.R.index`.
+/// The systems of a rig whose names follow the spec, read without a model, or nothing when no pelvis does.
+pub fn from_spec_names(bones: &[(String, Option<String>)]) -> Option<Vec<System>> {
+    use crate::names::{self, Kind, Part, Segment, Spec};
+    let parents: HashMap<&str, Option<&str>> = bones
+        .iter()
+        .map(|(name, parent)| (name.as_str(), parent.as_deref()))
+        .collect();
+    let mut parts: BTreeMap<(Kind, u32, Option<Side>, Part), String> = BTreeMap::new();
+    for (name, _) in bones {
+        if let Ok(Spec::Bone(bone)) = names::parse(name) {
+            let side = bone.system().side;
+            parts.insert((bone.kind, bone.index, side, bone.part), name.clone());
+        }
+    }
+    let get =
+        |kind: Kind, side: Option<Side>, part: Part| parts.get(&(kind, 0, side, part)).cloned();
+    let pelvis = get(Kind::Spine, None, Part::Pelvis)?;
+    let parent_of = |bone: &str| parents.get(bone).copied().flatten().map(str::to_owned);
+    let chain = |kind: Kind, side: Option<Side>, part: fn(u32) -> Part| -> Vec<String> {
+        (0..)
+            .map_while(|segment| get(kind.clone(), side, part(segment)))
+            .collect()
+    };
+    let mut systems = vec![System::Spine {
+        pelvis: Some(pelvis),
+        vertebrae: chain(Kind::Spine, None, Part::Segment),
+    }];
+    if let Some(head) = get(Kind::Head, None, Part::Head) {
+        let neck = get(Kind::Head, None, Part::Neck(0));
+        systems.push(System::Head {
+            parent: parent_of(neck.as_deref().unwrap_or(&head)),
+            neck,
+            head,
+        });
+    }
+    for side in [Side::L, Side::R] {
+        let limb = |kind: Kind, part: Part| get(kind, Some(side), part);
+        if let (Some(upper_arm), Some(forearm), Some(hand)) = (
+            limb(Kind::Arm, Part::Limb(Segment::Upper)),
+            limb(Kind::Arm, Part::Limb(Segment::Lower)),
+            limb(Kind::Arm, Part::Hand),
+        ) {
+            let shoulder = limb(Kind::Arm, Part::Shoulder);
+            systems.push(System::Arm {
+                side,
+                parent: parent_of(shoulder.as_deref().unwrap_or(&upper_arm)),
+                shoulder,
+                upper_arm,
+                forearm,
+                hand: hand.clone(),
+            });
+            let digits = [
+                ("thumb", None),
+                ("index", Some(0)),
+                ("middle", Some(1)),
+                ("ring", Some(2)),
+                ("pinky", Some(3)),
+            ];
+            for (name, digit) in digits {
+                let bones: Vec<String> = (0..)
+                    .map_while(|segment| {
+                        let part = match digit {
+                            None => Part::Thumb(segment),
+                            Some(digit) => Part::Finger(digit, segment),
+                        };
+                        limb(Kind::Arm, part)
+                    })
+                    .collect();
+                if let Some(first) = bones.first() {
+                    systems.push(System::Finger {
+                        name: name.to_owned(),
+                        side,
+                        parent: parent_of(first),
+                        chain: bones,
+                    });
+                }
+            }
+        }
+        if let (Some(upper_leg), Some(lower_leg), Some(foot)) = (
+            limb(Kind::Leg, Part::Limb(Segment::Upper)),
+            limb(Kind::Leg, Part::Limb(Segment::Lower)),
+            limb(Kind::Leg, Part::Foot),
+        ) {
+            systems.push(System::Leg {
+                side,
+                parent: parent_of(&upper_leg),
+                upper_leg,
+                lower_leg,
+                foot,
+                toe: limb(Kind::Leg, Part::Ball),
+            });
+        }
+    }
+    Some(systems)
+}
+
+/// The same systems with their bones renamed, dropping any bone `bone_names` lacks.
+pub fn renamed(
+    systems: &[System],
+    renames: &BTreeMap<String, String>,
+    bone_names: &[String],
+) -> Vec<System> {
+    let mut value = serde_json::to_value(systems).unwrap_or_default();
+    rename_strings(&mut value, renames);
+    parse(&value, bone_names)
+}
+
+fn rename_strings(value: &mut Value, renames: &BTreeMap<String, String>) {
+    match value {
+        Value::String(text) => {
+            if let Some(name) = renames.get(text.as_str()) {
+                *text = name.clone();
+            }
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| rename_strings(item, renames)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|field| rename_strings(field, renames)),
+        _ => {}
+    }
+}
+
+/// Bones keyed by anatomical role, such as `arm_l.forearm` or `finger_r.index`.
 pub fn roles(systems: &[System]) -> BTreeMap<String, Vec<String>> {
     let mut roles = BTreeMap::new();
     let mut add = |role: String, bones: Vec<String>| {
@@ -321,6 +445,26 @@ mod tests {
             text,
             r#"[{"type":"head","parent":null,"neck":null,"head":"Head"}]"#
         );
+    }
+
+    #[test]
+    fn reads_a_spec_rig_from_its_names_alone() {
+        let bones: Vec<(String, Option<String>)> = [
+            ("spine0_pelvis", None),
+            ("spine0_0", Some("spine0_pelvis")),
+            ("head0", Some("spine0_0")),
+            ("arm0_upper_l", Some("spine0_0")),
+            ("arm0_lower_l", Some("arm0_upper_l")),
+            ("arm0_hand_l", Some("arm0_lower_l")),
+            ("arm0_finger1_0_l", Some("arm0_hand_l")),
+            ("Hitbox", None),
+        ]
+        .into_iter()
+        .map(|(name, parent)| (name.to_owned(), parent.map(str::to_owned)))
+        .collect();
+        let systems = from_spec_names(&bones).unwrap();
+        assert_eq!(summary(&systems), "spine(1), head, arm.L, finger.L.middle");
+        assert!(from_spec_names(&bones[1..]).is_none());
     }
 
     #[test]

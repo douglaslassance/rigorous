@@ -2,13 +2,19 @@
 
 use crate::animation::{self, Clip};
 use crate::cache;
+use crate::check::{self, Category};
 use crate::classify;
+use crate::conventions;
+use crate::edit;
 use crate::glb::{Cleanup, Glb};
+use crate::names;
+use crate::project::{self, Project};
 use crate::retarget::{self, Mapping, Rig};
 use crate::scene::{Scene, Transform};
 use crate::skeleton::{self, Skeleton};
 use crate::systems::{self, System};
 use anyhow::{Context, Result, bail};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Report progress on stdout without failing when the reader has gone away, so the file still gets written.
@@ -180,6 +186,223 @@ pub fn classify(path: &Path, force: bool, model: &str) -> Result<()> {
     Ok(())
 }
 
+/// Report every way the files break the spec, narrowed to `categories` when any are given.
+pub fn check(paths: &[std::path::PathBuf], categories: &[Category]) -> Result<bool> {
+    let mut passed = true;
+    for path in paths {
+        let glb = Glb::read(path)?;
+        let scene = Scene::new(&glb.json)?;
+        skeleton_of(&glb, &scene, path)?;
+        let (project, _) = Project::for_file(path)?;
+        passed &= report(&glb, path, &project, categories, false)?;
+    }
+    Ok(passed)
+}
+
+/// Print what the file still breaks, true when nothing.
+fn report(
+    glb: &Glb,
+    path: &Path,
+    project: &Project,
+    categories: &[Category],
+    fixed: bool,
+) -> Result<bool> {
+    let scene = Scene::new(&glb.json)?;
+    let skeleton = Skeleton::new(glb, &scene);
+    let stance = check::stance(glb, &scene)?;
+    let findings: Vec<_> = check::check(&scene, &skeleton, project, stance)
+        .into_iter()
+        .filter(|finding| categories.is_empty() || categories.contains(&finding.rule.category()))
+        .collect();
+    if findings.is_empty() {
+        say!("{} follows {}", path.display(), project::SPEC);
+        return Ok(true);
+    }
+    let count = findings.len();
+    say!(
+        "{}{}: {count} problem{}",
+        path.display(),
+        if fixed { " still has" } else { "" },
+        if count == 1 { "" } else { "s" }
+    );
+    for finding in &findings {
+        say!("  {:<10} {}", finding.rule.label(), finding.message);
+    }
+    if fixed
+        && findings
+            .iter()
+            .any(|finding| finding.rule.category() == Category::Orientation)
+    {
+        say!("fix cannot repair orientation yet");
+    }
+    Ok(false)
+}
+
+pub struct FixOptions<'a> {
+    pub categories: &'a [Category],
+    pub output: Option<&'a Path>,
+    pub model: &'a str,
+}
+
+/// Repair what the file breaks in the spec, narrowed to `categories` when any are given.
+pub fn fix(path: &Path, options: &FixOptions) -> Result<bool> {
+    let wants = |category| options.categories.is_empty() || options.categories.contains(&category);
+    let mut glb = Glb::read(path)?;
+    let scene = Scene::new(&glb.json)?;
+    let skeleton = skeleton_of(&glb, &scene, path)?;
+    let (project, _) = Project::for_file(path)?;
+    let unnamed: Vec<usize> = skeleton
+        .joints
+        .iter()
+        .copied()
+        .filter(|&joint| !project.keeps(&scene.names[joint]))
+        .filter(|&joint| names::parse(&scene.names[joint]).is_err())
+        .collect();
+    let mut renames: BTreeMap<String, String> = BTreeMap::new();
+    let mut helpers = Vec::new();
+    let mut reading = None;
+    if !unnamed.is_empty() {
+        let (source, systems, known_helpers) =
+            read_rig(&scene, &skeleton, &project, options.model, path)?;
+        say!("Read {} as {source}", path.display());
+        let spec = names::spec_names(&systems).map_err(anyhow::Error::msg)?;
+        for &joint in &unnamed {
+            let name = &scene.names[joint];
+            match spec.get(name) {
+                Some(new) => {
+                    renames.insert(name.clone(), new.clone());
+                }
+                None => helpers.push(joint),
+            }
+        }
+        reading = Some((systems, known_helpers));
+    }
+    let mut changed = false;
+    if wants(Category::Naming) && !renames.is_empty() {
+        let by_node: BTreeMap<usize, String> = unnamed
+            .iter()
+            .filter_map(|&joint| Some((joint, renames.get(&scene.names[joint])?.clone())))
+            .collect();
+        edit::rename(&mut glb, &by_node);
+        say!("Renamed {} bones", by_node.len());
+        changed = true;
+    }
+    if wants(Category::Hierarchy) {
+        let known_helpers = reading
+            .as_ref()
+            .map(|(_, helpers)| helpers.as_slice())
+            .unwrap_or(&[]);
+        let weights = edit::skin_weights(&glb)?;
+        let dropping: BTreeSet<usize> = helpers.iter().copied().collect();
+        let mut heirs = BTreeMap::new();
+        for &helper in &helpers {
+            let name = &scene.names[helper];
+            let weighted = weights.get(&helper).is_some_and(|&weight| weight > 0.0);
+            if weighted && !known_helpers.contains(name) {
+                say!(
+                    "Kept {name}, which carries skin weights but plays no part the rig was read with. List it under keep in {} or classify the rig again.",
+                    project::FILE_NAME
+                );
+                continue;
+            }
+            let mut heir = skeleton.joint_parent(&scene, helper);
+            while let Some(joint) = heir.filter(|joint| dropping.contains(joint)) {
+                heir = skeleton.joint_parent(&scene, joint);
+            }
+            match heir {
+                Some(heir) => {
+                    heirs.insert(helper, heir);
+                }
+                None => say!("Kept {name}, which has no bone above it to take its weights"),
+            }
+        }
+        if !heirs.is_empty() {
+            if let Cleanup::Skipped(extension) = edit::drop_joints(&mut glb, &heirs)? {
+                eprintln!(
+                    "warning: the dropped bones' data stays in the file because it uses {extension}"
+                );
+            }
+            let dropped: Vec<&str> = heirs
+                .keys()
+                .map(|&joint| scene.names[joint].as_str())
+                .collect();
+            say!("Dropped {}", dropped.join(", "));
+            changed = true;
+        }
+        let scene = Scene::new(&glb.json)?;
+        let skeleton = Skeleton::new(&glb, &scene);
+        let tops: Vec<usize> = skeleton
+            .joints
+            .iter()
+            .copied()
+            .filter(|&joint| skeleton.joint_parent(&scene, joint).is_none())
+            .collect();
+        let under_armature = tops.iter().all(|&top| {
+            scene.parents[top].is_some_and(|parent| {
+                scene.parents[parent].is_none() && scene.names[parent] == project.armature
+            })
+        });
+        if !under_armature {
+            edit::armature(&mut glb, &tops, &project.armature)?;
+            say!("Put the skeleton under one node named {}", project.armature);
+            changed = true;
+        }
+    }
+    let destination = options.output.unwrap_or(path);
+    if changed || options.output.is_some() {
+        glb.write(destination)?;
+        say!("Wrote {}", destination.display());
+    } else {
+        say!("Nothing to fix");
+    }
+    if changed && let Some((systems, _)) = reading {
+        let scene = Scene::new(&glb.json)?;
+        let bones = Skeleton::new(&glb, &scene).bones_with_parents(&scene);
+        let names: Vec<String> = bones.iter().map(|(name, _)| name.clone()).collect();
+        let applied = if wants(Category::Naming) {
+            renames
+        } else {
+            BTreeMap::new()
+        };
+        let renamed = systems::renamed(&systems, &applied, &names);
+        if !renamed.is_empty()
+            && let Err(error) = cache::store(&bones, &renamed)
+        {
+            eprintln!("warning: cannot cache the fixed rig's classification ({error:#})");
+        }
+    }
+    report(&glb, destination, &project, options.categories, true)
+}
+
+/// The rig's systems, the convention or classification they come from, and the generator's own helper bones.
+fn read_rig(
+    scene: &Scene,
+    skeleton: &Skeleton,
+    project: &Project,
+    model: &str,
+    path: &Path,
+) -> Result<(String, Vec<System>, Vec<String>)> {
+    let bones = skeleton.bones_with_parents(scene);
+    let free: Vec<String> = bones
+        .iter()
+        .map(|(name, _)| name.clone())
+        .filter(|name| !project.keeps(name))
+        .collect();
+    let convention = conventions::recognize(&free);
+    let helpers = convention
+        .as_ref()
+        .map(|reading| reading.helpers.clone())
+        .unwrap_or_default();
+    if let Some(systems) = cache::load(&bones) {
+        return Ok(("its cached classification".into(), systems, helpers));
+    }
+    if let Some(reading) = convention {
+        return Ok((reading.convention.into(), reading.systems, helpers));
+    }
+    let systems = classify_and_cache(&bones, model, path)?;
+    Ok((format!("a classification by {model}"), systems, helpers))
+}
+
 pub fn info(path: &Path) -> Result<()> {
     let glb = Glb::read(path)?;
     let scene = Scene::new(&glb.json)?;
@@ -189,9 +412,17 @@ pub fn info(path: &Path) -> Result<()> {
         "{}",
         skeleton::format_hierarchy(&skeleton.bones_with_parents(&scene))
     );
-    match cache::load(&skeleton.bones_with_parents(&scene)) {
-        Some(systems) => say!("\nClassified as {}", systems::summary(&systems)),
-        None => say!("\nNot classified"),
+    let bones = skeleton.bones_with_parents(&scene);
+    match systems::from_spec_names(&bones) {
+        Some(systems) => say!(
+            "\nNamed by {} as {}",
+            project::SPEC,
+            systems::summary(&systems)
+        ),
+        None => match cache::load(&bones) {
+            Some(systems) => say!("\nClassified as {}", systems::summary(&systems)),
+            None => say!("\nNot classified"),
+        },
     }
     let clips = animation::read_clips(&glb)?;
     say!("\n{} clips", clips.len());
@@ -327,6 +558,9 @@ fn systems_for(
     path: &Path,
 ) -> Result<Vec<System>> {
     let bones = skeleton.bones_with_parents(scene);
+    if let Some(systems) = systems::from_spec_names(&bones) {
+        return Ok(systems);
+    }
     match cache::load(&bones) {
         Some(systems) => Ok(systems),
         None => classify_and_cache(&bones, model, path),

@@ -1,7 +1,7 @@
 //! Whether a rig follows the skeleton spec, judged from its bone names and rest pose alone.
 
 use crate::glb::{Glb, as_usize};
-use crate::names::{self, BoneName, Kind, Part, Segment, Spec, System};
+use crate::names::{self, BoneName, Kind, Spec, System, Word};
 use crate::project::Project;
 use crate::scene::{Scene, rotation_of};
 use crate::skeleton::Skeleton;
@@ -84,7 +84,7 @@ pub struct Finding {
     pub message: String,
 }
 
-/// A system's index and the joint it hangs from.
+/// A system's number and the joint it hangs from.
 type Instance = (u32, usize);
 
 struct Rig<'a> {
@@ -147,7 +147,7 @@ pub fn check(
         .collect();
     let center = bones
         .iter()
-        .find(|(_, bone)| bone.part == Part::Pelvis)
+        .find(|(_, bone)| bone.is(&Kind::Spine, &[Word::Pelvis]))
         .map(|(&joint, _)| joint)
         .or_else(|| {
             skeleton
@@ -283,9 +283,10 @@ impl Rig<'_> {
     /// The bone of each system that hangs from outside it.
     fn system_roots(&self) -> BTreeMap<System, usize> {
         let mut roots: BTreeMap<System, (usize, usize)> = BTreeMap::new();
-        for (&joint, bone) in &self.bones {
+        let bones: Vec<&BoneName> = self.bones.values().collect();
+        for (&joint, system) in self.bones.keys().zip(names::systems_of(&bones)) {
             let depth = self.depth(joint);
-            let entry = roots.entry(bone.system()).or_insert((joint, depth));
+            let entry = roots.entry(system).or_insert((joint, depth));
             if depth < entry.1 {
                 *entry = (joint, depth);
             }
@@ -306,39 +307,48 @@ impl Rig<'_> {
         depth
     }
 
-    /// Instances count from 0 without gaps, top down, then front to back.
+    /// Numbers count from 1 without gaps and only beside siblings, systems top down, then front to back.
     fn order(&self) -> Vec<Finding> {
+        let joints: Vec<usize> = self.bones.keys().copied().collect();
+        let bones: Vec<BoneName> = self.bones.values().cloned().collect();
+        let mut findings: Vec<Finding> = names::gaps(&bones)
+            .into_iter()
+            .map(|(index, word, missing)| Finding {
+                rule: Rule::Order,
+                message: format!(
+                    "{} counts {word}s with no {word}{missing}",
+                    self.name(joints[index])
+                ),
+            })
+            .collect();
+        for (&joint, written) in joints.iter().zip(names::canonical(&bones)) {
+            let name = self.name(joint);
+            if name != written {
+                findings.push(Finding {
+                    rule: Rule::Order,
+                    message: format!(
+                        "{name} is written {written}, numbered only beside siblings of its name"
+                    ),
+                });
+            }
+        }
         let mut groups: BTreeMap<(Kind, Option<Side>), Vec<Instance>> = BTreeMap::new();
         for (system, joint) in self.system_roots() {
             groups
                 .entry((system.kind.clone(), system.side))
                 .or_default()
-                .push((system.index, joint));
+                .push((system.number, joint));
         }
-        let mut findings = Vec::new();
         for ((kind, side), mut instances) in groups {
             instances.sort();
-            let label = |index: u32| {
+            let label = |number: u32| {
                 System {
                     kind: kind.clone(),
-                    index,
+                    number,
                     side,
                 }
                 .to_string()
             };
-            for (expected, &(index, _)) in instances.iter().enumerate() {
-                if index != expected as u32 {
-                    findings.push(Finding {
-                        rule: Rule::Order,
-                        message: format!(
-                            "{} has no {} before it",
-                            label(index),
-                            label(expected as u32)
-                        ),
-                    });
-                    break;
-                }
-            }
             for pair in instances.windows(2) {
                 let (above, below) = (self.positions[pair[0].1], self.positions[pair[1].1]);
                 let level = (above.y - below.y).abs() <= self.tolerance;
@@ -375,25 +385,28 @@ impl Rig<'_> {
         let hips = self
             .bones
             .iter()
-            .filter(|(_, bone)| bone.kind == Kind::Leg && bone.part == Part::Limb(Segment::Upper))
+            .filter(|(_, bone)| bone.is(&Kind::Leg, &[Word::Upper]))
             .map(|(&joint, _)| self.positions[joint].y)
             .reduce(f32::min);
         let mut findings = Vec::new();
-        let pelvises = self.bones.values().filter(|bone| bone.part == Part::Pelvis);
+        let pelvises = self
+            .bones
+            .values()
+            .filter(|bone| bone.is(&Kind::Spine, &[Word::Pelvis]));
         if !self.named && pelvises.count() == 0 {
             findings.push(Finding {
                 rule: Rule::Pelvis,
-                message: "no bone is named spine0_pelvis yet, so the pelvis can't be judged".into(),
+                message: "no bone is named Spine_Pelvis yet, so the pelvis can't be judged".into(),
             });
         }
         for (&joint, bone) in &self.bones {
-            if bone.part != Part::Pelvis {
+            if !bone.is(&Kind::Spine, &[Word::Pelvis]) {
                 continue;
             }
             let name = self.name(joint);
             let pivot = self.positions[joint];
             let first = self.find(&BoneName {
-                part: Part::Segment(0),
+                parts: vec![(Word::Joint, 1)],
                 ..bone.clone()
             });
             let spine = first
@@ -447,7 +460,7 @@ impl Rig<'_> {
             let pelvis = self
                 .bones
                 .get(&joint)
-                .is_some_and(|bone| bone.part == Part::Pelvis);
+                .is_some_and(|bone| bone.is(&Kind::Spine, &[Word::Pelvis]));
             if pelvis || self.project.keeps(self.name(joint)) {
                 continue;
             }
@@ -683,13 +696,13 @@ mod tests {
     #[test]
     fn a_conforming_spine_and_legs_pass() {
         let (scene, skeleton) = rig(&[
-            ("spine0_pelvis", None, [0.0, 1.0, 0.0], UP),
-            ("spine0_0", Some(0), [0.0, 0.1, 0.0], UP),
-            ("spine0_1", Some(1), [0.0, 0.2, 0.0], UP),
-            ("leg0_upper_l", Some(0), [0.1, -0.05, 0.0], DOWN),
-            ("leg0_lower_l", Some(3), [0.0, 0.4, 0.0], UP),
-            ("leg0_upper_r", Some(0), [-0.1, -0.05, 0.0], DOWN),
-            ("leg0_lower_r", Some(5), [0.0, 0.4, 0.0], UP),
+            ("Spine_Pelvis", None, [0.0, 1.0, 0.0], UP),
+            ("Spine_Joint1", Some(0), [0.0, 0.1, 0.0], UP),
+            ("Spine_Joint2", Some(1), [0.0, 0.2, 0.0], UP),
+            ("Leg_Upper_L", Some(0), [0.1, -0.05, 0.0], DOWN),
+            ("Leg_Lower_L", Some(3), [0.0, 0.4, 0.0], UP),
+            ("Leg_Upper_R", Some(0), [-0.1, -0.05, 0.0], DOWN),
+            ("Leg_Lower_R", Some(5), [0.0, 0.4, 0.0], UP),
         ]);
         let findings = check(&scene, &skeleton, &Project::default(), None);
         assert_eq!(findings, Vec::new());
@@ -698,9 +711,9 @@ mod tests {
     #[test]
     fn a_rig_away_from_the_origin_keeps_its_sides_but_is_reported() {
         let (scene, skeleton) = rig(&[
-            ("spine0_pelvis", None, [-0.4, 1.0, 0.0], UP),
-            ("leg0_upper_l", Some(0), [0.1, -0.05, 0.0], DOWN),
-            ("leg0_upper_r", Some(0), [-0.1, -0.05, 0.0], DOWN),
+            ("Spine_Pelvis", None, [-0.4, 1.0, 0.0], UP),
+            ("Leg_Upper_L", Some(0), [0.1, -0.05, 0.0], DOWN),
+            ("Leg_Upper_R", Some(0), [-0.1, -0.05, 0.0], DOWN),
         ]);
         let findings = check(
             &scene,
@@ -714,7 +727,7 @@ mod tests {
 
     #[test]
     fn reports_feet_off_the_floor() {
-        let (scene, skeleton) = rig(&[("spine0_pelvis", None, [0.0, 1.0, 0.0], UP)]);
+        let (scene, skeleton) = rig(&[("Spine_Pelvis", None, [0.0, 1.0, 0.0], UP)]);
         let findings = check(
             &scene,
             &skeleton,
@@ -728,9 +741,9 @@ mod tests {
     #[test]
     fn reports_names_sides_and_an_inverted_pelvis() {
         let (scene, skeleton) = rig(&[
-            ("spine0_pelvis", None, [0.0, 1.0, 0.0], DOWN),
-            ("spine0_0", Some(0), [0.0, -0.1, 0.0], DOWN),
-            ("leg0_upper_l", Some(0), [-0.1, 0.05, 0.0], UP),
+            ("Spine_Pelvis", None, [0.0, 1.0, 0.0], DOWN),
+            ("Spine_Joint", Some(0), [0.0, -0.1, 0.0], DOWN),
+            ("Leg_Upper_L", Some(0), [-0.1, 0.05, 0.0], UP),
             ("Hitbox", None, [0.0, 0.0, 0.0], UP),
             ("headfront", Some(1), [0.0, 0.0, 0.1], UP),
         ]);
@@ -749,12 +762,13 @@ mod tests {
     }
 
     #[test]
-    fn reports_swapped_and_missing_instances() {
+    fn reports_swapped_missing_and_misnumbered_instances() {
         let (scene, skeleton) = rig(&[
-            ("spine0_pelvis", None, [0.0, 1.0, 0.0], UP),
-            ("arm1_upper_l", Some(0), [0.2, 0.5, 0.0], UP),
-            ("arm0_upper_l", Some(0), [0.2, 0.2, 0.0], UP),
-            ("arm2_upper_r", Some(0), [-0.2, 0.5, 0.0], UP),
+            ("Spine_Pelvis", None, [0.0, 1.0, 0.0], UP),
+            ("Arm2_Upper_L", Some(0), [0.2, 0.5, 0.0], UP),
+            ("Arm1_Upper_L", Some(0), [0.2, 0.2, 0.0], UP),
+            ("Arm4_Upper_R", Some(0), [-0.2, 0.5, 0.0], UP),
+            ("Leg1_Upper_L", Some(0), [0.1, -0.05, 0.0], DOWN),
         ]);
         let messages: Vec<String> = check(&scene, &skeleton, &Project::default(), None)
             .into_iter()
@@ -762,14 +776,21 @@ mod tests {
             .map(|finding| finding.message)
             .collect();
         assert!(
-            messages.contains(&"arm0_l sits below arm1_l, so their numbers are swapped".into())
+            messages.contains(&"Arm1_L sits below Arm2_L, so their numbers are swapped".into())
         );
-        assert!(messages.contains(&"arm2_r has no arm0_r before it".into()));
+        assert!(messages.contains(&"Arm4_Upper_R counts Arms with no Arm3".into()));
+        assert!(
+            messages.contains(
+                &"Leg1_Upper_L is written Leg_Upper_L, numbered only beside siblings of its name"
+                    .into()
+            )
+        );
+        assert_eq!(messages.len(), 3);
     }
 
     #[test]
     fn reports_a_missing_or_misnamed_armature() {
-        let (mut scene, skeleton) = rig(&[("spine0_pelvis", None, [0.0, 1.0, 0.0], UP)]);
+        let (mut scene, skeleton) = rig(&[("Spine_Pelvis", None, [0.0, 1.0, 0.0], UP)]);
         assert_eq!(
             check(&scene, &skeleton, &Project::default(), None),
             Vec::new()

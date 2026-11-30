@@ -404,7 +404,8 @@ fn check_reports_how_a_rig_breaks_the_spec_and_exits_with_1() {
     let output = workspace.run(&["check", file]);
     assert_eq!(output.status.code(), Some(1));
     let printed = stdout(&output);
-    assert!(printed.contains("24 bones break the spec"), "{printed}");
+    assert!(printed.contains("19 bones break the spec"), "{printed}");
+    assert!(printed.contains("Hips breaks the spec"), "{printed}");
     assert!(
         printed.contains("hangs under RootNode/Armature"),
         "{printed}"
@@ -419,7 +420,7 @@ fn check_reports_how_a_rig_breaks_the_spec_and_exits_with_1() {
     )
     .unwrap();
     let printed = stdout(&workspace.run(&["check", file]));
-    assert!(printed.contains("21 bones break the spec"), "{printed}");
+    assert!(printed.contains("17 bones break the spec"), "{printed}");
 }
 
 #[test]
@@ -429,7 +430,7 @@ fn fix_renames_drops_helpers_and_leaves_a_rig_that_passes_check() {
     let output = workspace.run(&["fix", file]);
     let printed = stdout(&output);
     assert!(output.status.success(), "{printed}{}", stderr(&output));
-    assert!(printed.contains("Renamed 22 bones"), "{printed}");
+    assert!(printed.contains("Renamed 21 bones"), "{printed}");
     assert!(printed.contains("Dropped head_end, headfront"), "{printed}");
     assert!(printed.contains("follows rigorous/1"), "{printed}");
     assert!(workspace.run(&["check", file]).status.success());

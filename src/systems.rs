@@ -174,33 +174,45 @@ fn side(value: Option<&Value>) -> Side {
 
 /// The systems of a rig whose names follow the spec, read without a model, or nothing when no pelvis does.
 pub fn from_spec_names(bones: &[(String, Option<String>)]) -> Option<Vec<System>> {
-    use crate::names::{self, Kind, Part, Segment, Spec};
+    use crate::names::{self, BoneName, FINGERS, Kind, Spec, Word};
     let parents: HashMap<&str, Option<&str>> = bones
         .iter()
         .map(|(name, parent)| (name.as_str(), parent.as_deref()))
         .collect();
-    let mut parts: BTreeMap<(Kind, u32, Option<Side>, Part), String> = BTreeMap::new();
-    for (name, _) in bones {
-        if let Ok(Spec::Bone(bone)) = names::parse(name) {
-            let side = bone.system().side;
-            parts.insert((bone.kind, bone.index, side, bone.part), name.clone());
-        }
-    }
-    let get =
-        |kind: Kind, side: Option<Side>, part: Part| parts.get(&(kind, 0, side, part)).cloned();
-    let pelvis = get(Kind::Spine, None, Part::Pelvis)?;
-    let parent_of = |bone: &str| parents.get(bone).copied().flatten().map(str::to_owned);
-    let chain = |kind: Kind, side: Option<Side>, part: fn(u32) -> Part| -> Vec<String> {
-        (0..)
-            .map_while(|segment| get(kind.clone(), side, part(segment)))
+    let named: BTreeMap<BoneName, String> = bones
+        .iter()
+        .filter_map(|(name, _)| match names::parse(name) {
+            Ok(Spec::Bone(bone)) => Some((bone, name.clone())),
+            _ => None,
+        })
+        .collect();
+    let get = |kind: Kind, side: Option<Side>, parts: &[(Word, u32)]| {
+        named
+            .get(&BoneName {
+                kind,
+                number: 1,
+                parts: parts.to_vec(),
+                side,
+            })
+            .cloned()
+    };
+    let joints = |kind: Kind, side: Option<Side>, above: &[(Word, u32)]| -> Vec<String> {
+        (1..)
+            .map_while(|joint| {
+                let mut parts = above.to_vec();
+                parts.push((Word::Joint, joint));
+                get(kind.clone(), side, &parts)
+            })
             .collect()
     };
+    let pelvis = get(Kind::Spine, None, &[(Word::Pelvis, 1)])?;
+    let parent_of = |bone: &str| parents.get(bone).copied().flatten().map(str::to_owned);
     let mut systems = vec![System::Spine {
         pelvis: Some(pelvis),
-        vertebrae: chain(Kind::Spine, None, Part::Segment),
+        vertebrae: joints(Kind::Spine, None, &[]),
     }];
-    if let Some(head) = get(Kind::Head, None, Part::Head) {
-        let neck = get(Kind::Head, None, Part::Neck(0));
+    if let Some(head) = get(Kind::Head, None, &[]) {
+        let neck = get(Kind::Head, None, &[(Word::Neck, 1), (Word::Joint, 1)]);
         systems.push(System::Head {
             parent: parent_of(neck.as_deref().unwrap_or(&head)),
             neck,
@@ -208,13 +220,13 @@ pub fn from_spec_names(bones: &[(String, Option<String>)]) -> Option<Vec<System>
         });
     }
     for side in [Side::L, Side::R] {
-        let limb = |kind: Kind, part: Part| get(kind, Some(side), part);
+        let limb = |kind: Kind, word: Word| get(kind, Some(side), &[(word, 1)]);
         if let (Some(upper_arm), Some(forearm), Some(hand)) = (
-            limb(Kind::Arm, Part::Limb(Segment::Upper)),
-            limb(Kind::Arm, Part::Limb(Segment::Lower)),
-            limb(Kind::Arm, Part::Hand),
+            limb(Kind::Arm, Word::Upper),
+            limb(Kind::Arm, Word::Lower),
+            limb(Kind::Arm, Word::Hand),
         ) {
-            let shoulder = limb(Kind::Arm, Part::Shoulder);
+            let shoulder = limb(Kind::Arm, Word::Shoulder);
             systems.push(System::Arm {
                 side,
                 parent: parent_of(shoulder.as_deref().unwrap_or(&upper_arm)),
@@ -223,37 +235,27 @@ pub fn from_spec_names(bones: &[(String, Option<String>)]) -> Option<Vec<System>
                 forearm,
                 hand: hand.clone(),
             });
-            let digits = [
-                ("thumb", None),
-                ("index", Some(0)),
-                ("middle", Some(1)),
-                ("ring", Some(2)),
-                ("pinky", Some(3)),
-            ];
-            for (name, digit) in digits {
-                let bones: Vec<String> = (0..)
-                    .map_while(|segment| {
-                        let part = match digit {
-                            None => Part::Thumb(segment),
-                            Some(digit) => Part::Finger(digit, segment),
-                        };
-                        limb(Kind::Arm, part)
-                    })
-                    .collect();
-                if let Some(first) = bones.first() {
+            let digits = std::iter::once(("thumb", Word::Thumb, 1)).chain(
+                (1..)
+                    .zip(FINGERS)
+                    .map(|(finger, name)| (name, Word::Finger, finger)),
+            );
+            for (name, word, number) in digits {
+                let chain = joints(Kind::Arm, Some(side), &[(Word::Hand, 1), (word, number)]);
+                if let Some(first) = chain.first() {
                     systems.push(System::Finger {
                         name: name.to_owned(),
                         side,
                         parent: parent_of(first),
-                        chain: bones,
+                        chain,
                     });
                 }
             }
         }
         if let (Some(upper_leg), Some(lower_leg), Some(foot)) = (
-            limb(Kind::Leg, Part::Limb(Segment::Upper)),
-            limb(Kind::Leg, Part::Limb(Segment::Lower)),
-            limb(Kind::Leg, Part::Foot),
+            limb(Kind::Leg, Word::Upper),
+            limb(Kind::Leg, Word::Lower),
+            limb(Kind::Leg, Word::Foot),
         ) {
             systems.push(System::Leg {
                 side,
@@ -261,7 +263,7 @@ pub fn from_spec_names(bones: &[(String, Option<String>)]) -> Option<Vec<System>
                 upper_leg,
                 lower_leg,
                 foot,
-                toe: limb(Kind::Leg, Part::Ball),
+                toe: limb(Kind::Leg, Word::Ball),
             });
         }
     }
@@ -450,13 +452,13 @@ mod tests {
     #[test]
     fn reads_a_spec_rig_from_its_names_alone() {
         let bones: Vec<(String, Option<String>)> = [
-            ("spine0_pelvis", None),
-            ("spine0_0", Some("spine0_pelvis")),
-            ("head0", Some("spine0_0")),
-            ("arm0_upper_l", Some("spine0_0")),
-            ("arm0_lower_l", Some("arm0_upper_l")),
-            ("arm0_hand_l", Some("arm0_lower_l")),
-            ("arm0_finger1_0_l", Some("arm0_hand_l")),
+            ("Spine_Pelvis", None),
+            ("Spine_Joint", Some("Spine_Pelvis")),
+            ("Head", Some("Spine_Joint")),
+            ("Arm_Upper_L", Some("Spine_Joint")),
+            ("Arm_Lower_L", Some("Arm_Upper_L")),
+            ("Arm_Hand_L", Some("Arm_Lower_L")),
+            ("Arm_Hand_Finger2_Joint_L", Some("Arm_Hand_L")),
             ("Hitbox", None),
         ]
         .into_iter()

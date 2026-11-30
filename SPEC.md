@@ -6,35 +6,34 @@ A skeleton follows this spec when each bone's name says which part of the body i
 
 ## Systems
 
-| Type | Bones | Notes |
+| Type | Parts | Notes |
 |---|---|---|
-| `spine` | `pelvis`, segments | The pelvis parents the legs. A second spine, like a centaur's torso, has no pelvis. |
-| `head` | the head, `neck` segments, `jaw`, `eye` | Named after the head itself, its neck included. |
-| `arm` | `shoulder`, `upper`, `lower`, `hand`, `thumb`, `finger`, `twist` | The shoulder is optional. |
-| `leg` | `upper`, `lower`, `foot`, `ball`, `toe`, `twist` | The ball, the toe base, is optional. |
-| any other word | segments | A chain, like `tail`, `ear`, `wing` or `tentacle`. |
+| `Spine` | `Pelvis`, `Joint` | The pelvis parents the legs. A second spine, like a centaur's torso, has no pelvis. |
+| `Head` | the head itself, `Neck` and its joints, `Jaw`, `Eye` | Named after the head itself, its neck included. |
+| `Arm` | `Shoulder`, `Upper`, `Lower`, `Hand`, the hand's `Thumb` and `Finger`, `Twist` | The shoulder is optional. |
+| `Leg` | `Upper`, `Lower`, `Foot`, `Ball`, the foot's `Toe`, `Twist` | The ball, the toe base, is optional. A dog or a horse stands on its toes, so the long upright segment below its hock is the `Foot`. |
+| any other word | `Joint` | A chain, like `Tail`, `Ear`, `Wing` or `Tentacle`. |
 
-`spine`, `head`, `arm` and `leg` are reserved, as are the part names in the table.
+`Spine`, `Head`, `Arm`, `Leg` and `Root` are reserved, as are the part names in the table.
 
 ## Names
 
 ```
-name    = system { "_" part } [ "_" side ]
-system  = type index          spine0, arm1, tail0
-part    = role [ ordinal ]    upper, finger2, eye
-        | segment             0, 1, 2
-side    = "l" | "r"
+name   = word [ number ] { "_" word [ number ] } [ "_" side ]
+word   = an uppercase letter, then lowercase letters
+number = 1, 2, 3 and on, with no leading zero
+side   = "L" | "R"
 ```
 
-- Names are lowercase ASCII letters and digits joined by `_`, with no dots. The side ends the name, where Blender looks for it, so Symmetrize, X-axis mirror and pasting a flipped pose all work.
-- `l` and `r` are the character's own left and right. Left is +X in both Blender and glTF.
-- A bone on the midline has no side.
-- The index is always written, even 0, so adding a second arm never renames the first.
-- Instances of a type on the same side are numbered from the top down, then front to back. `arm0` is the upper pair of arms and `arm1` the lower pair, `leg0` the front legs of a quadruped and `leg1` its hind legs. A midline head is `head0`, and heads on either side of it are `head0_l` and `head0_r`.
-- Segments count from the root of their chain, starting at 0.
-- Digits belong to their hand or foot, eyes and the jaw to their head, and twist bones to the limb segment they twist. Their names start with their owner's, as in `arm1_finger0_2_l` or `leg0_upper_twist0_l`.
-- The thumb is `thumb`. Other fingers are `finger0` onward from the thumb side, so a human index finger is `finger0`. Toes are `toe0` onward from the big toe. Digit segments start at the bone nearest the wrist or ankle.
-- A part with its own side takes it when its system is on the midline, as in `head0_eye_l`. A sided system can't give its parts another side, so they are numbered from the inside out instead, and `head0_eye0_l` is the inner eye of the left head.
+- A name is the path from the system down to the bone, as in `Arm_Hand_Finger2_Joint3_L`. Its words are capitalized and joined by `_`, with no dots. The side ends the name, where Blender looks for it, so Symmetrize, X-axis mirror and pasting a flipped pose all work.
+- `L` and `R` are the character's own left and right. Left is +X in both Blender and glTF. A bone on the midline has no side.
+- A word takes a number only when it has siblings of the same name, counted from 1. One pair of arms is `Arm`, two pairs are `Arm1` and `Arm2`. A bare word means the same as the word with `1`, so `Arm_Hand_L` and `Arm1_Hand1_L` are one bone, and `fix` writes the bare form whenever a part is alone.
+- Any part can repeat. An arm that forks into two hands has `Arm_Hand1_L` and `Arm_Hand2_L`, and a leg with an extra segment has `Leg_Lower1_L` and `Leg_Lower2_L`. Adding a second of something renames the first, so `Arm_Upper_L` becomes `Arm1_Upper_L`, and that character's clips need exporting again or retargeting.
+- Instances of a system are numbered from the top down, then front to back, and a mirrored pair shares its number. `Arm1` is the upper pair of arms and `Arm2` the lower pair, `Leg1` the front legs of a quadruped and `Leg2` its hind legs. A midline head between a pair of heads is `Head1`, and the pair is `Head2_L` and `Head2_R`.
+- A chain is made of joints, numbered from its root. `Spine_Joint1` sits on the pelvis, and a tail of one bone is `Tail_Joint`.
+- Digits belong to their hand or foot, eyes and the jaw to their head, and twist bones to the limb segment they twist, as in `Arm_Hand_Finger1_Joint2_L` or `Leg_Upper_Twist_L`.
+- The thumb is `Thumb`. Other fingers are numbered from the thumb side, so a human index finger is `Finger1` and the pinky `Finger4`. Toes are numbered from the big toe. Digit joints start at the bone nearest the wrist or ankle.
+- Eyes are the only part with a side of their own. A midline head's eyes take it, as in `Head_Eye_L`, and a third eye between them is `Head_Eye`. Each side numbers its eyes from the top down, then front to back. A head with a side keeps its eyes on that side, numbered from the inside out, so the left head's are `Head_Eye1_L` and `Head_Eye2_L`. `Head_Eye_L` belongs to a midline head when the rig has one.
 
 ## Examples
 
@@ -42,27 +41,27 @@ A Meshy humanoid, which `fix` renames like this.
 
 | Meshy | Spec |
 |---|---|
-| `Hips` | `spine0_pelvis` |
-| `Spine02`, `Spine01`, `Spine` | `spine0_0`, `spine0_1`, `spine0_2` |
-| `neck`, `Head` | `head0_neck_0`, `head0` |
+| `Hips` | `Spine_Pelvis` |
+| `Spine02`, `Spine01`, `Spine` | `Spine_Joint1`, `Spine_Joint2`, `Spine_Joint3` |
+| `neck`, `Head` | `Head_Neck_Joint`, `Head` |
 | `head_end` | dropped |
-| `headfront` | dropped, its weights moved to `head0` |
-| `LeftShoulder`, `LeftArm`, `LeftForeArm`, `LeftHand` | `arm0_shoulder_l`, `arm0_upper_l`, `arm0_lower_l`, `arm0_hand_l` |
-| `LeftUpLeg`, `LeftLeg`, `LeftFoot`, `LeftToeBase` | `leg0_upper_l`, `leg0_lower_l`, `leg0_foot_l`, `leg0_ball_l` |
+| `headfront` | dropped, its weights moved to `Head` |
+| `LeftShoulder`, `LeftArm`, `LeftForeArm`, `LeftHand` | `Arm_Shoulder_L`, `Arm_Upper_L`, `Arm_Lower_L`, `Arm_Hand_L` |
+| `LeftUpLeg`, `LeftLeg`, `LeftFoot`, `LeftToeBase` | `Leg_Upper_L`, `Leg_Lower_L`, `Leg_Foot_L`, `Leg_Ball_L` |
 
-A character with two heads, four arms, three fingers on each hand and a tail. Its right side mirrors the left.
+A character with two heads, four arms, a thumb and two fingers on each hand, and a tail. Its right side mirrors the left.
 
 ```
-spine0_pelvis   spine0_0   spine0_1   spine0_2
-head0_neck_0_l  head0_l    head0_jaw_l    head0_eye0_l   head0_eye1_l
-arm0_shoulder_l arm0_upper_l arm0_lower_l arm0_hand_l
-arm0_thumb_0_l  arm0_thumb_1_l
-arm0_finger0_0_l arm0_finger0_1_l arm0_finger1_0_l arm0_finger1_1_l
-arm1_shoulder_l arm1_upper_l arm1_lower_l arm1_hand_l
-arm1_thumb_0_l  arm1_thumb_1_l
-arm1_finger0_0_l arm1_finger0_1_l arm1_finger1_0_l arm1_finger1_1_l
-leg0_upper_l    leg0_lower_l leg0_foot_l  leg0_ball_l
-tail0_0         tail0_1    tail0_2    tail0_3
+Spine_Pelvis              Spine_Joint1              Spine_Joint2   Spine_Joint3
+Head_Neck_Joint_L         Head_L                    Head_Jaw_L     Head_Eye1_L    Head_Eye2_L
+Arm1_Shoulder_L           Arm1_Upper_L              Arm1_Lower_L   Arm1_Hand_L
+Arm1_Hand_Thumb_Joint1_L  Arm1_Hand_Thumb_Joint2_L
+Arm1_Hand_Finger1_Joint1_L  Arm1_Hand_Finger1_Joint2_L  Arm1_Hand_Finger2_Joint1_L  Arm1_Hand_Finger2_Joint2_L
+Arm2_Shoulder_L           Arm2_Upper_L              Arm2_Lower_L   Arm2_Hand_L
+Arm2_Hand_Thumb_Joint1_L  Arm2_Hand_Thumb_Joint2_L
+Arm2_Hand_Finger1_Joint1_L  Arm2_Hand_Finger1_Joint2_L  Arm2_Hand_Finger2_Joint1_L  Arm2_Hand_Finger2_Joint2_L
+Leg_Upper_L               Leg_Lower_L               Leg_Foot_L     Leg_Ball_L
+Tail_Joint1               Tail_Joint2               Tail_Joint3    Tail_Joint4
 ```
 
 ## Rest pose
@@ -77,10 +76,14 @@ tail0_0         tail0_1    tail0_2    tail0_3
 
 ## Other bones
 
-- `root` is optional. It sits on the floor on the midline, at the top of the skeleton, for root motion.
-- Bones matching the project's `keep` patterns, like the game's `hitbox*`, keep their names. A sided one still ends in `_l` or `_r`.
+- `Root` is optional. It sits on the floor on the midline, at the top of the skeleton, for root motion.
+- Bones matching the project's `keep` patterns, like the game's `hitbox*`, keep their names. A sided one still ends in `_L` or `_R`.
 - Any other bone is a helper. `fix` drops it and moves its weights to its nearest kept ancestor.
 - The scene node above the skeleton is named by the project's `armature`, `Armature` by default. Bevy binds a clip to a bone through every name from the scene root down, so it has to be the same on every character that shares clips.
+
+## Control rigs
+
+A control rig names each control after the bone it drives, with `Ctrl` before the side, as in `Arm_Hand_Ctrl_L`, and its hidden helpers with `Mch`, as in `Arm_Upper_Mch_L`. A control that drives no single bone is named after its system and what it does, as in `Leg_IK_Ctrl_L` or `Leg_Pole_Ctrl_L`, and the one that moves the whole rig is `Root_Ctrl`. Only the skeleton reaches the game, so these names never meet the spec's checks.
 
 ## Description
 
@@ -90,17 +93,17 @@ tail0_0         tail0_1    tail0_2    tail0_3
 {
   "spec": "rigorous/1",
   "systems": [
-    {"type": "spine", "index": 0, "side": null, "parent": null,
+    {"type": "spine", "number": 1, "side": null, "parent": null,
      "bones": {"pelvis": "Hips", "segments": ["Spine02", "Spine01", "Spine"]}},
-    {"type": "head", "index": 0, "side": null, "parent": "Spine",
+    {"type": "head", "number": 1, "side": null, "parent": "Spine",
      "bones": {"head": "Head", "neck": ["neck"], "jaw": null, "eyes": []}},
-    {"type": "arm", "index": 0, "side": "L", "parent": "Spine",
+    {"type": "arm", "number": 1, "side": "L", "parent": "Spine",
      "bones": {"shoulder": "LeftShoulder", "upper": "LeftArm", "lower": "LeftForeArm", "hand": "LeftHand",
                "thumb": [], "fingers": [], "twist": {"upper": [], "lower": []}}},
-    {"type": "leg", "index": 0, "side": "L", "parent": "Hips",
+    {"type": "leg", "number": 1, "side": "L", "parent": "Hips",
      "bones": {"upper": "LeftUpLeg", "lower": "LeftLeg", "foot": "LeftFoot", "ball": "LeftToeBase",
                "toes": [], "twist": {"upper": [], "lower": []}}},
-    {"type": "tail", "index": 0, "side": null, "parent": "Hips", "bones": {"segments": []}}
+    {"type": "tail", "number": 1, "side": null, "parent": "Hips", "bones": {"segments": []}}
   ],
   "helpers": ["head_end", "headfront"]
 }
@@ -120,19 +123,18 @@ keep = ["hitbox*"]
 
 ## Other conventions
 
-rigorous keeps a table for each convention it knows, meshyrig, Mixamo, Unity humanoid and VRM, Unreal's mannequin, Rigify and mGear. `fix` maps a rig in a known convention by its table, and anything else through classification. The same tables write a rig out in another convention, limited to what that convention can hold. VRM, for example, gets `spine0`, `head0`, `arm0`, `leg0`, the thumbs and four fingers, and every other bone stays a plain node.
+rigorous keeps a table for each convention it knows, meshyrig, Mixamo, Unity humanoid and VRM, Unreal's mannequin, Rigify and mGear. `fix` maps a rig in a known convention by its table, and anything else through classification. The same tables write a rig out in another convention, limited to what that convention can hold. VRM, for example, gets one spine, head, pair of arms and pair of legs, the thumbs and four fingers, and every other bone stays a plain node.
 
 ## Retargeting between rigs
 
-- Systems pair by type, side and index.
-- A system the source lacks follows the source's index 0 on the same side, so `arm1_l` moves with `arm0_l`, and an extra head moves with `head0`.
+- Systems pair by type, side and number.
+- A system the source lacks follows the source's first on the same side, so `Arm2_L` moves with `Arm1_L`, and an extra head moves with the first.
 - Thumbs pair with thumbs. Fingers and toes spread across the source's the way chains of different lengths already do.
 - A chain with no match, like a tail on a source without one, keeps its rest pose.
 
 ## Decisions to confirm
 
 - The pelvis is never inverted.
-- Indices start at 0 and are always written.
 - Which way positive X bends a hinge, and how roll is set around it.
-- Limbs with three segments, like digitigrade legs, are not covered yet.
+- Whether a quadruped's front legs are arms, which gives its shoulder blade a name, or stay legs.
 - How twist bones retarget.

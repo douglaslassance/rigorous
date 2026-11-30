@@ -119,8 +119,26 @@ pub fn retarget(
         systems: &destination_systems,
         rig: &destination_rig,
     };
-    let (mapping, scale) = build_mapping(&source_side, &destination_side)?;
-    say!("Mapped {} bones, scale {scale:.3}", mapping.rotations.len());
+    let (mut mapping, scale) = build_mapping(&source_side, &destination_side)?;
+    let (project, _) = Project::for_file(destination_path)?;
+    let mut followers = Vec::new();
+    for &joint in &destination_skeleton.joints {
+        let name = &destination_scene.names[joint];
+        if project.keeps(name)
+            && let Some(source_node) = source_skeleton.find(&source_scene, name)
+        {
+            mapping.followers.push((source_node, joint));
+            followers.push(name.as_str());
+        }
+    }
+    let by_name = match followers.as_slice() {
+        [] => String::new(),
+        names => format!(" and {} by name", names.join(", ")),
+    };
+    say!(
+        "Mapped {} bones{by_name}, scale {scale:.3}",
+        mapping.rotations.len()
+    );
 
     let mut changed = false;
     let existing = animation::clip_names(&destination);

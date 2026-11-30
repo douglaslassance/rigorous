@@ -98,7 +98,7 @@ Classifications are cached on your machine (`~/Library/Caches/rigorous` on macOS
 
 ### Retargeting
 
-For every key, each mapped bone's world rotation change from the source reference pose is applied to the target bone's reference pose. Working in world space makes bone axis conventions and armature transforms irrelevant. Hips (and a root bone above them, when both rigs have one) also get their world displacement, scaled by the ratio of hip heights. Other bones keep their own lengths.
+For every key, each mapped bone's world rotation change from the source reference pose is applied to the target bone's reference pose. Working in world space makes bone axis conventions and armature transforms irrelevant. Hips (and a root bone above them, when both rigs have one) also get their world displacement, scaled by the ratio of hip heights. Other bones keep their own lengths. A bone the destination's project keeps, like a hitbox, follows the source bone of the same name whole, its moves and size scaled by the same ratio.
 
 ### Facing
 
